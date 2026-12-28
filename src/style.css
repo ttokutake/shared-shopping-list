@@ -5,6 +5,7 @@
   --green: #10634d;
   --muted: #617269;
   --line: #dce3dd;
+  --bottom-inset: env(safe-area-inset-bottom, 0px);
 }
 * {
   box-sizing: border-box;
@@ -17,9 +18,34 @@ fieldset {
   margin: 0;
   padding: 0;
 }
-main {
-  width: min(100% - 32px, 700px);
-  margin: clamp(28px, 7vh, 76px) auto 64px;
+body {
+  position: fixed;
+  inset: var(--viewport-top, 0px) 0 auto;
+  height: var(--viewport-height, 100dvh);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right))
+    max(12px, var(--bottom-inset)) max(16px, env(safe-area-inset-left));
+  container-type: size;
+}
+.list-pane,
+form {
+  width: min(100%, 700px);
+  margin-inline: auto;
+}
+.list-pane {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: clamp(20px, 5vh, 56px) 0 4px;
+  scroll-padding-block: 8px;
+}
+.list-pane:focus-visible {
+  outline-offset: -3px;
+}
+form {
+  max-height: 100%;
+  overflow-y: auto;
 }
 header,
 li,
@@ -30,7 +56,7 @@ h2 {
 }
 header {
   gap: 12px;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
   color: var(--green);
 }
 header svg {
@@ -50,7 +76,7 @@ ul {
 fieldset {
   border: none;
   display: grid;
-  grid-template-columns: 1fr 175px 100px;
+  grid-template-columns: 1fr 175px 46px;
   align-items: end;
   gap: 14px;
   padding: 20px;
@@ -86,6 +112,11 @@ button {
   background: var(--green);
   color: white;
   border: 0;
+}
+button[type="submit"] {
+  display: grid;
+  place-items: center;
+  padding: 0;
 }
 button:disabled {
   opacity: 0.55;
@@ -185,9 +216,9 @@ time {
 }
 @media (max-width: 610px) {
   fieldset {
-    grid-template-columns: minmax(0, 1fr) 96px;
-    padding: 15px;
-    gap: 12px;
+    grid-template-columns: minmax(0, 1fr) 46px;
+    padding: 12px 15px;
+    gap: 9px;
   }
   label:first-child {
     grid-column: 1 / -1;
@@ -264,8 +295,18 @@ time {
     font-size: 14px;
     padding: 0 7px;
   }
+}
+
+@container (height < 400px) {
+  .list-pane {
+    padding-top: 6px;
+  }
+  header,
+  h2 {
+    margin: 0 0 8px;
+  }
   fieldset {
-    grid-template-columns: minmax(0, 1fr) 82px;
-    gap: 9px;
+    padding-block: 8px;
+    row-gap: 7px;
   }
 }

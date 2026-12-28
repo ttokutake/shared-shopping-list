@@ -57,8 +57,12 @@ test("two screens, lost response, purchase, undo and delete", async ({
     await route.abort();
   });
   await a.fill("#name", "牛乳");
-  await a.getByText("＋ 追加").click();
-  await expect(a.getByText("再試行")).toBeVisible();
+  await a.setViewportSize({ width: 320, height: 280 });
+  await a.getByRole("button", { name: "追加", exact: true }).tap();
+  await expect(a.getByText("再試行")).toBeInViewport({ ratio: 1 });
+  await expect(a.getByLabel("品名")).toHaveValue("牛乳");
+  await expect(a.getByLabel("品名")).toBeDisabled();
+  await a.setViewportSize({ width: 390, height: 844 });
   await a.unroute("**/api/list");
   await a.getByText("再試行").click();
   await expect(a.locator("li")).toHaveCount(1);
@@ -67,7 +71,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
   await b.fill("#name", "りんご");
   const due = b.getByLabel("いつまでに");
   await due.fill(await due.evaluate((input: HTMLInputElement) => input.min));
-  await b.getByText("＋ 追加").click();
+  await b.getByRole("button", { name: "追加", exact: true }).click();
   await expect(b.getByText("はる")).toBeVisible();
   await expect(due).toHaveValue("");
   await expect(b.locator("li").first()).toContainText("今日まで");
@@ -82,12 +86,24 @@ test("two screens, lost response, purchase, undo and delete", async ({
   for (const [p, label] of [
     [a, "mobile"],
     [b, "desktop"],
-  ] as const)
+  ] as const) {
+    const bounds = await p
+      .locator("form")
+      .evaluate((el) => el.getBoundingClientRect().toJSON());
+    const add = p.getByRole("button", { name: "追加", exact: true });
+    await expect(add).toHaveCSS("width", "46px");
+    await expect(add).toHaveCSS("height", "46px");
+    await expect(add.locator("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(bounds.width).toBeLessThanOrEqual(700);
+    expect(bounds.bottom).toBe(844 - 12);
     await p.screenshot({ path: info.outputPath(`${label}.png`) });
+  }
   await a.setViewportSize({ width: 320, height: 640 });
   expect(
     await a.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(320);
+  await expect(a.getByRole("form")).toBeInViewport({ ratio: 1 });
+  await a.screenshot({ path: info.outputPath("narrow.png") });
   await a.getByText("取り消す").click();
   await expect(a.locator(".done")).toBeHidden();
   a.on("dialog", (d) => d.accept());
@@ -237,11 +253,113 @@ test("choose and clear a date, then add without a deadline", async ({
   await expect(picker).toHaveValue("");
   await expect(page.getByText("なし", { exact: true })).toBeVisible();
   await expect(clear).toBeHidden();
-  await page.getByText("＋ 追加").click();
+  await page.getByRole("button", { name: "追加", exact: true }).click();
   await expect(page.locator("li")).toContainText("期限なし");
   await page.reload();
   await expect(page.locator("li")).toContainText("期限なし");
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByLabel("削除").click();
   await expect(page.locator("li")).toHaveCount(0);
+});
+
+test("bottom form stays reachable when scrolling, focusing and resizing", async ({
+  browser,
+  request,
+  baseURL,
+}, info) => {
+  const page = await browser.newPage({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    locale: "ja-JP",
+    extraHTTPHeaders: { "x-test-user": "a" },
+  });
+  const send = async (change: object) => {
+    const response = await request.post("/api/list", {
+      headers: { "x-test-user": "a", origin: String(baseURL) },
+      data: { ...change, owner: "あおい" },
+    });
+    expect(response.status()).toBe(200);
+  };
+  const items =
+    "たまご 食パン りんご 白菜 牛乳 お米 玉ねぎ にんじん 塩 豆腐 バナナ ヨーグルト"
+      .split(" ")
+      .map((name) => ({ name, id: crypto.randomUUID() }));
+  for (const item of items) {
+    await send({
+      kind: "add",
+      ...item,
+      due: null,
+      issued: Date.now(),
+    });
+  }
+  await send({ kind: "buy", id: items[items.length - 1].id, version: 0 });
+  await page.goto("/");
+  await expect(page.locator("li")).toHaveCount(items.length);
+  const pane = page.getByRole("main", { name: "買い物リスト" });
+  const form = page.getByRole("form");
+  const name = page.getByLabel("品名");
+  const add = form.getByRole("button", { name: "追加", exact: true });
+  const last = page.getByRole("button", { name: "取り消す" });
+  const fits = async (bottom: number) => {
+    await expect
+      .poll(() =>
+        form.evaluate((el) => Math.round(el.getBoundingClientRect().bottom)),
+      )
+      .toBe(bottom);
+    for (const field of [name, page.getByLabel("いつまでに"), add])
+      await expect(field).toBeInViewport({ ratio: 1 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  };
+  await fits(844 - 12);
+  await pane.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await fits(844 - 12);
+  await page.screenshot({ path: info.outputPath("end.png") });
+  await last.click();
+  await expect(last).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await name.fill("味噌");
+  await page.setViewportSize({ width: 320, height: 280 });
+  await fits(280 - 12);
+  await expect(add).toHaveCSS("width", "46px");
+  await expect(add).toHaveCSS("height", "46px");
+  await expect(name).toHaveCSS("width", "256px");
+  await expect(name).toBeFocused();
+  await page.screenshot({ path: info.outputPath("reduced.png") });
+  // Simulate Safari panning only the visual viewport while the layout remains tall.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits(844 - 12);
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--bottom-inset", "34px");
+    const viewport = window.visualViewport;
+    if (!viewport) throw Error("Visual viewport unavailable");
+    Object.defineProperties(viewport, {
+      height: { value: 340 },
+      offsetTop: { value: 60, configurable: true },
+    });
+    viewport.dispatchEvent(new Event("resize"));
+    Object.defineProperty(viewport, "offsetTop", { value: 85 });
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  await fits(85 + 340 - 34);
+  expect(
+    await name.evaluate((el) => el.getBoundingClientRect().top),
+  ).toBeGreaterThanOrEqual(85);
+  const added = page.waitForResponse(
+    (r) => r.url().endsWith("/api/list") && r.request().method() === "POST",
+  );
+  await add.click();
+  await expect(page.getByText("味噌")).toBeVisible();
+  const snapshot = await (await added).json();
+  await page.close();
+  for (const { id, version } of snapshot.items)
+    await send({ kind: "delete", id, version });
 });
