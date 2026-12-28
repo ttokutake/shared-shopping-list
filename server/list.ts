@@ -5,9 +5,21 @@ export class Store {
   private sql: SqlStorage;
   constructor(sql: SqlStorage) {
     this.sql = sql;
+    // The initial release already permits NULL. Only rebuild a stricter legacy table.
+    const requiredDue = sql
+      .exec<{ name: string; notnull: number }>("PRAGMA table_info(items)")
+      .toArray()
+      .some((column) => column.name === "due" && column.notnull === 1);
+    if (requiredDue) sql.exec("ALTER TABLE items RENAME TO items_required_due");
     sql.exec(
       "CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, name TEXT, due TEXT, author TEXT, bought INTEGER, version INTEGER DEFAULT 0)",
     );
+    if (requiredDue) {
+      sql.exec(
+        "INSERT INTO items(rowid,id,name,due,author,bought,version) SELECT rowid,id,name,due,author,bought,version FROM items_required_due",
+      );
+      sql.exec("DROP TABLE items_required_due");
+    }
     // Only identifiers survive an early deletion, until add retries expire.
     sql.exec(
       "CREATE TABLE IF NOT EXISTS additions (id TEXT PRIMARY KEY, until INTEGER)",
@@ -16,7 +28,7 @@ export class Store {
   read(now: number) {
     return this.sql
       .exec<Item & Record<string, string | number | null>>(
-        "SELECT * FROM items WHERE bought IS NULL OR bought > ? ORDER BY bought IS NOT NULL, due, rowid",
+        "SELECT * FROM items WHERE bought IS NULL OR bought > ? ORDER BY bought IS NOT NULL, due IS NULL, due, rowid",
         now - day,
       )
       .toArray();

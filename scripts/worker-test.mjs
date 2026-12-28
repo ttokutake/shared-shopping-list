@@ -131,3 +131,74 @@ test("a second identity sees persisted SQLite data after restarting workerd", as
     await second.dispose();
   }
 });
+
+test("legacy required dates migrate on DO restart without losing rows or retry records", async () => {
+  const mf = localRuntime({ identity: members[0] });
+  try {
+    const target = [
+      "shared-shopping-list",
+      "ShoppingList",
+      { name: "household" },
+    ];
+    const send = async (change) => {
+      const res = await mf.dispatchFetch(
+        api,
+        change
+          ? {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ ...change, owner: members[0].name }),
+            }
+          : {},
+      );
+      assert.equal(res.status, 200);
+      return (await res.json()).items;
+    };
+    const add = (name, due) => ({
+      kind: "add",
+      id: crypto.randomUUID(),
+      name,
+      due,
+      issued: Date.now(),
+    });
+    const milk = add("牛乳", "2099-01-01"),
+      rice = add("米", "2099-01-02"),
+      removed = add("卵", "2099-01-03");
+    await send(removed);
+    await send(milk);
+    await send(rice);
+    await send({ kind: "delete", id: removed.id, version: 0 });
+    const previous = await send({ kind: "buy", id: milk.id, version: 0 });
+    const sql = await mf.unsafeGetDurableObjectStorage(...target);
+    const retryRows = "SELECT * FROM additions ORDER BY id";
+    const itemRows = "SELECT rowid,* FROM items ORDER BY rowid";
+    const retries = await sql.exec(retryRows);
+    const saved = await sql.exec(itemRows);
+    // Reproduce the stricter schema in this isolated test database.
+    await sql.exec("ALTER TABLE items RENAME TO seed");
+    await sql.exec(
+      "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT, due TEXT NOT NULL, author TEXT, bought INTEGER, version INTEGER DEFAULT 0)",
+    );
+    await sql.exec(
+      "INSERT INTO items(rowid,id,name,due,author,bought,version) SELECT rowid,* FROM seed",
+    );
+    await sql.exec("DROP TABLE seed");
+    await mf.unsafeEvictDurableObject(...target);
+    assert.deepEqual(await send(), previous);
+    const upgraded = await mf.unsafeGetDurableObjectStorage(...target);
+    assert.deepEqual(await upgraded.exec(itemRows), saved);
+    assert.deepEqual(await upgraded.exec(retryRows), retries);
+    assert.deepEqual(await send(removed), previous);
+    const extra = add("パン", null);
+    const result = await send(extra);
+    assert.deepEqual(
+      result.map((row) => row.id),
+      [rice.id, extra.id, milk.id],
+    );
+    assert.equal(result[1].due, null);
+    await mf.unsafeEvictDurableObject(...target);
+    assert.deepEqual(await send(), result);
+  } finally {
+    await mf.dispose();
+  }
+});

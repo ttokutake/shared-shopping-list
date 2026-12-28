@@ -49,6 +49,8 @@ test("two screens, lost response, purchase, undo and delete", async ({
   };
   const a = await open("a", 390);
   const b = await open("b", 1280);
+  await expect(a.getByLabel("いつまでに")).toHaveValue("");
+  await expect(a.getByText("なし", { exact: true })).toBeVisible();
   await a.route("**/api/list", async (route) => {
     if (route.request().method() === "GET") return route.continue();
     await route.fetch();
@@ -61,9 +63,14 @@ test("two screens, lost response, purchase, undo and delete", async ({
   await a.getByText("再試行").click();
   await expect(a.locator("li")).toHaveCount(1);
   await expect(b.getByText("あおい")).toBeVisible({ timeout: 24000 });
+  await expect(b.locator("li")).toContainText("期限なし");
   await b.fill("#name", "りんご");
+  const due = b.getByLabel("いつまでに");
+  await due.fill(await due.evaluate((input: HTMLInputElement) => input.min));
   await b.getByText("＋ 追加").click();
   await expect(b.getByText("はる")).toBeVisible();
+  await expect(due).toHaveValue("");
+  await expect(b.locator("li").first()).toContainText("今日まで");
   await b
     .locator("li")
     .filter({ hasText: "牛乳" })
@@ -191,7 +198,8 @@ test("screen follows server time, stops in background and rechecks Access", asyn
   await page.clock.fastForward(2200);
   await expect(page.locator(".done li")).toHaveCount(0);
   await expect(page.getByText("今日まで")).toBeVisible();
-  await expect(page.locator("#due")).toHaveValue("2026-12-04");
+  await expect(page.locator("#due")).toHaveValue("");
+  await expect(page.locator("#due")).toHaveAttribute("min", "2026-12-04");
   const visibility = (hidden: boolean) =>
     page.evaluate((value) => {
       Object.defineProperty(document, "hidden", { value, configurable: true });
@@ -205,4 +213,35 @@ test("screen follows server time, stops in background and rechecks Access", asyn
   await expect(page.getByText("再ログイン")).toBeVisible();
   await expect(page.locator("#name")).toBeDisabled();
   expect(reads).toBe(2);
+});
+
+test("choose and clear a date, then add without a deadline", async ({
+  page,
+}, info) => {
+  await page.setExtraHTTPHeaders({ "x-test-user": "a" });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  const picker = page.getByLabel("いつまでに");
+  const clear = page.getByRole("button", { name: "期限をなしに戻す" });
+  await expect(picker).toBeEnabled();
+  await expect(picker).toHaveAttribute("type", "date");
+  await expect(picker).toHaveValue("");
+  await expect(clear).toBeHidden();
+  await page.getByLabel("品名").fill("パン");
+  await picker.fill("2099-12-31");
+  await picker.blur();
+  await expect(clear).toBeVisible();
+  await expect(page.locator("#date-value")).toHaveText("2099/12/31");
+  await page.screenshot({ path: info.outputPath("selected.png") });
+  await clear.click();
+  await expect(picker).toHaveValue("");
+  await expect(page.getByText("なし", { exact: true })).toBeVisible();
+  await expect(clear).toBeHidden();
+  await page.getByText("＋ 追加").click();
+  await expect(page.locator("li")).toContainText("期限なし");
+  await page.reload();
+  await expect(page.locator("li")).toContainText("期限なし");
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByLabel("削除").click();
+  await expect(page.locator("li")).toHaveCount(0);
 });

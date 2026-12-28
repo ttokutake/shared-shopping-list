@@ -207,3 +207,65 @@ time {
     font-size: 12px;
   }
 }
+.deadline,
+.picker {
+  min-width: 0;
+}
+.deadline label {
+  display: block;
+}
+.date-field {
+  display: flex;
+  align-items: center;
+  margin-top: 6px;
+  border-radius: 10px;
+  border: 1px solid #c6d2ca;
+}
+.picker {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 11px;
+  font-size: 15px;
+}
+.picker svg {
+  width: 18px;
+  color: var(--green);
+}
+#due {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  height: 44px;
+  min-height: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+#due:focus-visible {
+  opacity: 1;
+  padding: 0 4px;
+  border: 0;
+}
+#clear-date {
+  width: 44px;
+  min-height: 44px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 21px;
+}
+.date-field:has(#clear-date:not([hidden])) svg {
+  display: none;
+}
+@media (max-width: 360px) {
+  .picker {
+    font-size: 14px;
+    padding: 0 7px;
+  }
+  fieldset {
+    grid-template-columns: minmax(0, 1fr) 82px;
+    gap: 9px;
+  }
+}
