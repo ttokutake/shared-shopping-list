@@ -2,10 +2,13 @@ import {
   type Change,
   day,
   type Item,
+  purchaseRetention,
   type Snapshot,
   today,
   visible,
 } from "./model.ts";
+
+import { configurePush } from "./notifications.ts";
 
 // iOS can pan and shrink the visual viewport without resizing the layout viewport.
 const viewport = window.visualViewport;
@@ -33,6 +36,28 @@ function required<T extends Element>(value: T | null) {
 const form = required(document.querySelector("form"));
 const fields = required(document.querySelector("fieldset"));
 const title = required(document.querySelector<HTMLInputElement>("#name"));
+const note = required(document.querySelector<HTMLTextAreaElement>("#note"));
+const noteField = required(
+  document.querySelector<HTMLLabelElement>("#note-field"),
+);
+const attach = required(document.querySelector<HTMLButtonElement>("#attach"));
+function expandNote(open: boolean) {
+  noteField.hidden = !open;
+  attach.setAttribute("aria-expanded", String(open));
+  attach.textContent = open
+    ? "閉じる"
+    : note.value.trim()
+      ? "メッセージあり"
+      : "メッセージを添える";
+}
+attach.onclick = () => {
+  expandNote(Boolean(noteField.hidden));
+  if (!noteField.hidden) note.focus();
+};
+form.onreset = () => {
+  note.value = "";
+  expandNote(false);
+};
 const due = required(document.querySelector<HTMLInputElement>("#due"));
 const dateValue = required(document.querySelector("#date-value"));
 const clearDate = required(
@@ -83,6 +108,11 @@ function row(item: Item) {
     true,
   ) as HTMLLIElement;
   required(li.querySelector("strong")).textContent = item.name;
+  if (item.message) {
+    const detail = required(li.querySelector<HTMLElement>(".note"));
+    detail.textContent = item.message;
+    detail.hidden = false;
+  }
   const date = required(li.querySelector("time"));
   if (item.due === null) {
     date.replaceWith("期限なし");
@@ -111,6 +141,7 @@ function row(item: Item) {
   return li;
 }
 function clear() {
+  void configurePush();
   clearTimeout(expiration);
   fields.disabled = true;
   data = undefined;
@@ -138,7 +169,8 @@ function draw() {
   });
   const midnight = Date.parse(current) + 15 * 3600000;
   const expiry = items.reduce(
-    (t, i) => (i.bought === null ? t : Math.min(t, i.bought + day)),
+    (t, i) =>
+      i.bought === null ? t : Math.min(t, i.bought + purchaseRetention),
     midnight,
   );
   expiration = window.setTimeout(draw, Math.ceil(expiry - time));
@@ -161,12 +193,15 @@ form.onsubmit = (e) => {
   submit({
     kind: "add",
     name: title.value.trim(),
+    message: note.value.trim(),
     due: due.value || null,
     id: crypto.randomUUID(),
     issued: Math.floor(now()),
   });
 };
+let refreshRequested = false;
 async function sync() {
+  refreshRequested = false;
   clearTimeout(poll);
   active?.abort();
   if (document.hidden) return;
@@ -205,13 +240,16 @@ async function sync() {
       JSON.stringify(data.items) !== JSON.stringify(result.items) ||
       data.viewer !== result.viewer;
     data = result;
+    void configurePush(result.viewer, result.pushKey);
     baseline = result.now - performance.now();
     if (changed || change) draw();
     interval = change || changed ? 10000 : Math.min(60000, interval * 2);
-    poll = window.setTimeout(sync, interval);
+    poll = window.setTimeout(sync, refreshRequested ? 0 : interval);
   } catch {
     if (active !== controller) return;
     clear();
+    // Keep the draft, but make room for retry when the keyboard is open.
+    if (!login) expandNote(false);
     if (login) {
       form.reset();
       showDate();
@@ -229,6 +267,7 @@ async function sync() {
     message.append(button);
     message.scrollIntoView({ block: "nearest" });
   } finally {
+    if (active === controller) active = undefined;
     clearTimeout(timeout);
   }
 }
@@ -246,4 +285,16 @@ window.addEventListener("pageshow", (e) => {
   if (e.persisted) void sync();
 });
 window.addEventListener("online", sync);
+navigator.serviceWorker?.addEventListener("message", (event) => {
+  if (
+    event.origin !== location.origin ||
+    event.data !== "list-changed" ||
+    document.hidden ||
+    (pending && !active)
+  )
+    return;
+  // A push must never abort an in-flight purchase or retry a failed submission.
+  if (active) refreshRequested = true;
+  else void sync();
+});
 void sync();

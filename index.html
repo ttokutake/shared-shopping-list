@@ -8,7 +8,13 @@
     >
     <meta name="theme-color" content="#f6f7f2">
     <title>共有買い物リスト</title>
-    <link rel="icon" href="data:,">
+    <meta name="application-name" content="共有買い物リスト">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="買い物">
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <link rel="icon" href="/icon-192.png">
     <link rel="stylesheet" href="/src/style.css">
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -29,7 +35,9 @@
           />
         </svg>
         <h1>共有買い物リスト</h1>
+        <button type="button" id="push" aria-pressed="false" hidden>通知</button>
       </header>
+      <div id="push-status" role="status"></div>
       <div id="message" role="status">読み込み中…</div>
       <section hidden>
         <h2>買うもの <span></span></h2>
@@ -42,16 +50,21 @@
     </main>
     <form aria-label="品物を追加">
       <fieldset disabled>
-        <label
-          >品名<input
+        <div class="item-input">
+          <div class="name-row">
+            <label for="name">品名</label>
+            <button type="button" id="attach" aria-expanded="false" aria-controls="note-field">メッセージを添える</button>
+          </div>
+          <input
             id="name"
             required
             pattern=".*\S.*"
             maxlength="80"
             placeholder="例：牛乳"
             autocomplete="off"
-          ></label
-        >
+          >
+          <label id="note-field" hidden>メッセージ（任意・200文字まで）<textarea id="note" maxlength="200" rows="2" placeholder="例：特売なら2本" autocomplete="off"></textarea></label>
+        </div>
         <div class="deadline">
           <label for="due">いつまでに</label>
           <div class="date-field">
@@ -98,7 +111,7 @@
     <template>
       <li>
         <div>
-          <strong></strong><small><time></time><span></span></small>
+          <strong></strong><p class="note" hidden></p><small><time></time><span></span></small>
         </div>
         <button type="button" class="toggle"></button>
         <button type="button" class="remove" aria-label="削除">

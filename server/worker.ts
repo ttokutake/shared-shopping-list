@@ -1,45 +1,92 @@
 import { DurableObject } from "cloudflare:workers";
 import { assets } from "../.worker/assets";
-import { type Change, day, valid } from "../src/model.ts";
+import { type Change, purchaseRetention, valid } from "../src/model.ts";
 import { Store } from "./list.ts";
+import {
+  PushQueue,
+  type Registration,
+  type Transport,
+  validate,
+} from "./push.ts";
+import { type PushConfig, sender } from "./transport.ts";
 
-export class ShoppingList extends DurableObject {
+export class ShoppingList extends DurableObject<Env> {
+  #sender: Transport | undefined;
+  protected get transport(): Transport | undefined {
+    return this.#sender;
+  }
+  #push: PushQueue;
   #store: Store;
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
+    this.#sender = sender(env);
+    this.#push = state.storage.transactionSync(
+      () => new PushQueue(state.storage.sql),
+    );
     this.#store = state.storage.transactionSync(
       () => new Store(state.storage.sql),
     );
   }
   async #schedule() {
     const next = this.#store.next();
-    if (next === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(next + day);
+    const target = Math.min(
+      next === null ? Infinity : next + purchaseRetention,
+      this.#push.next() ?? Infinity,
+    );
+    if (!Number.isFinite(target)) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(target);
   }
   async alarm() {
-    this.#store.clean(Date.now());
+    const now = Date.now();
+    this.#store.clean(now);
+    this.#push.clean(now);
+    if (this.transport) await this.#push.drain(this.transport, now);
+    else this.ctx.storage.sql.exec("DELETE FROM deliveries");
     await this.#schedule();
   }
   async fetch(req: Request) {
-    const { change, viewer } = (await req.json()) as {
-      change?: Change;
-      viewer: string;
-    };
+    const { change, viewer, registration, account, recipient } =
+      (await req.json()) as {
+        change?: Change;
+        registration?: Registration;
+        account: string;
+        recipient: string;
+        viewer: string;
+      };
     const now = Date.now();
+    if (registration) {
+      if (!this.transport) return new Response(null, { status: 503 });
+      const response = this.ctx.storage.transactionSync(() =>
+        this.#push.register(registration, account, now),
+      );
+      await this.#schedule();
+      return response;
+    }
     if (change && !valid(change, now))
       return new Response(null, { status: 400 });
     const next = this.#store.next();
-    if (change || (next !== null && next + day <= now)) {
+    if (change || (next !== null && next + purchaseRetention <= now)) {
       this.ctx.storage.transactionSync(() => {
         this.#store.clean(now);
-        if (change) this.#store.apply(change, viewer, now);
+        if (
+          change &&
+          this.#store.apply(change, viewer, now) &&
+          change.kind !== "undo" &&
+          this.transport
+        )
+          this.#push.enqueue(change.kind, recipient, now);
       });
       await this.#schedule();
     }
-    return Response.json({ now, viewer, items: this.#store.read(now) });
+    return Response.json({
+      now,
+      viewer,
+      items: this.#store.read(now),
+      pushKey: this.transport?.publicKey,
+    });
   }
 }
-interface Env {
+interface Env extends PushConfig {
   LIST: DurableObjectNamespace;
   HOUSEHOLD: string;
   ACCESS_AUD: string;
@@ -72,8 +119,22 @@ function identify(config: string, email?: string) {
     members[0].name.trim() === members[1].name.trim()
   )
     return;
-  return members.find((m) => m.email.toLowerCase() === email?.toLowerCase())
-    ?.name;
+  const user = members.find(
+    (m) => m.email.toLowerCase() === email?.toLowerCase(),
+  );
+  if (user)
+    return {
+      viewer: user.name,
+      account: user.email,
+      recipient: (members[0] === user ? members[1] : members[0]).email,
+    };
+}
+async function accountId(email: string) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(email.toLowerCase()),
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(hash)));
 }
 async function handle(req: Request, env: Env, ctx: ExecutionContext) {
   const url = new URL(req.url);
@@ -85,36 +146,66 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
     url.search
   )
     return deny;
-  const viewer = identify(
+  const identity = identify(
     env.HOUSEHOLD,
     (await ctx.access.getIdentity())?.email,
   );
-  if (!viewer) return deny;
+  if (!identity) return deny;
+  const { viewer } = identity;
   const asset = assets.get(url.pathname);
   if (asset && req.method === "GET")
-    return new Response(asset.body, {
-      headers: { "content-type": asset.type },
-    });
-  if (url.pathname !== "/api/list") return new Response(null, { status: 404 });
+    return new Response(
+      asset.type === "image/png"
+        ? Uint8Array.from(atob(asset.body), (c) => c.charCodeAt(0))
+        : asset.body,
+      {
+        headers: { "content-type": asset.type },
+      },
+    );
+  const push = url.pathname === "/api/push";
+  if (!push && url.pathname !== "/api/list")
+    return new Response(null, { status: 404 });
   let change: Change | undefined;
+  let registration: Registration | undefined;
   if (req.method === "POST") {
     if (
       req.headers.get("origin") !== url.origin ||
       req.headers.get("content-type") !== "application/json"
     )
       return deny;
+    let input: unknown;
     try {
-      change = (await req.json()) as Change;
+      const raw = await req.text();
+      if (raw.length > 4096) return new Response(null, { status: 413 });
+      input = JSON.parse(raw);
     } catch {
       return new Response(null, { status: 400 });
     }
-    if ((change as Change & { owner?: string })?.owner !== viewer) return deny;
-    if (!valid(change, Date.now())) return new Response(null, { status: 400 });
-  } else if (req.method !== "GET") return deny;
+    if (
+      !input ||
+      typeof input !== "object" ||
+      !("owner" in input) ||
+      input.owner !== viewer
+    )
+      return deny;
+    if (push) {
+      registration = await validate(input, Date.now());
+      if (!registration) return new Response(null, { status: 400 });
+    } else {
+      if (!valid(input, Date.now())) return new Response(null, { status: 400 });
+      change = input;
+    }
+  } else if (req.method !== "GET" || push) return deny;
   const list = env.LIST.get(env.LIST.idFromName("household"));
   return list.fetch("https://internal/", {
     method: "POST",
-    body: JSON.stringify({ viewer, change }),
+    body: JSON.stringify({
+      viewer,
+      change,
+      registration,
+      account: registration ? await accountId(identity.account) : undefined,
+      recipient: change ? await accountId(identity.recipient) : undefined,
+    }),
   });
 }
 export default {
