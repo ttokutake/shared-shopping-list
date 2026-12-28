@@ -7,6 +7,25 @@ import {
   visible,
 } from "./model.ts";
 
+// iOS can pan and shrink the visual viewport without resizing the layout viewport.
+const viewport = window.visualViewport;
+if (viewport) {
+  const fitScreen = () => {
+    const style = document.documentElement.style;
+    if (viewport.scale !== 1) {
+      style.removeProperty("--viewport-height");
+      style.removeProperty("--viewport-top");
+      return;
+    }
+    style.setProperty("--viewport-height", `${viewport.height}px`);
+    style.setProperty("--viewport-top", `${viewport.offsetTop}px`);
+  };
+  viewport.addEventListener("resize", fitScreen);
+  viewport.addEventListener("scroll", fitScreen);
+  window.addEventListener("pageshow", fitScreen);
+  fitScreen();
+}
+
 function required<T extends Element>(value: T | null) {
   if (!value) throw Error("Missing element");
   return value;
@@ -208,6 +227,7 @@ async function sync() {
       else void sync();
     };
     message.append(button);
+    message.scrollIntoView({ block: "nearest" });
   } finally {
     clearTimeout(timeout);
   }
