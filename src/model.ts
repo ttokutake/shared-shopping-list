@@ -1,10 +1,12 @@
 export const day = 86_400_000;
+export const purchaseRetention = 7 * day;
 export const today = (now: number) =>
   new Date(now + 9 * 3600000).toISOString().slice(0, 10);
 export interface Item {
   id: string;
   name: string;
   due: string | null;
+  message: string;
   author: string;
   bought: number | null;
   version: number;
@@ -14,12 +16,19 @@ export type Change =
       kind: "add";
       id: string;
       name: string;
+      message?: string;
       due: string | null;
       issued: number;
     }
   | { kind: "buy" | "undo" | "delete"; id: string; version: number };
-export type Snapshot = { now: number; items: Item[]; viewer: string };
-export function valid(change: Change, now: number) {
+export type Snapshot = {
+  now: number;
+  items: Item[];
+  viewer: string;
+  pushKey?: string;
+};
+export function valid(value: unknown, now: number): value is Change {
+  const change = value as Change;
   if (
     !change ||
     typeof change.id !== "string" ||
@@ -32,6 +41,8 @@ export function valid(change: Change, now: number) {
       typeof name === "string" &&
       name.trim().length > 0 &&
       name.length <= 80 &&
+      (change.message === undefined ||
+        (typeof change.message === "string" && change.message.length <= 200)) &&
       (due === null ||
         (typeof due === "string" &&
           /^\d{4}-\d\d-\d\d$/.test(due) &&
@@ -50,5 +61,7 @@ export function valid(change: Change, now: number) {
   );
 }
 export function visible(items: Item[], now: number) {
-  return items.filter((i) => i.bought === null || i.bought + day > now);
+  return items.filter(
+    (i) => i.bought === null || i.bought + purchaseRetention > now,
+  );
 }

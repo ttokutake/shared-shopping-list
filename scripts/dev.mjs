@@ -15,7 +15,7 @@ const test = process.env.LIST_E2E === "1";
 // Only this local entry supplies an Access context. Never bundled by Wrangler.
 const entry = `
 import worker from "./worker.js";
-export { ShoppingList } from "./worker.js";
+export { ShoppingList } from "${test ? "./mock.js" : "./worker.js"}";
 export default {
  async fetch(req,env){
  const url=new URL(req.url)
@@ -24,14 +24,19 @@ export default {
  url.protocol="https:"
  const request=new Request(url,req)
  if(req.headers.get("origin")===origin) request.headers.set("origin",url.origin)
- const user=${test ? 'req.headers.get("x-test-user")' : '"a"'}
+ const user=${test ? 'req.headers.get("x-test-user") || (url.pathname==="/sw.js" ? /^test-sw=([ab])$/.exec(req.headers.get("cookie"))?.[1] : null)' : '"a"'}
  const access=user?{aud:user==="expired"?"old":"local",async getIdentity(){return {email:user+"@example.invalid"}}}:undefined
- return worker.fetch(request,env,{access})
+ const response=await worker.fetch(request,env,{access})
+ // Playwright page headers do not propagate to service worker updates.
+ if(${test} && response.ok && url.pathname==="/" && ["a","b"].includes(user))
+   response.headers.set("Set-Cookie","test-sw="+user+"; Path=/sw.js; HttpOnly; SameSite=Strict")
+ return response
  }
 }`;
 const runtime = localRuntime({
   port: Number(port),
   entry,
+  mockPush: test,
   persist: test ? undefined : ".wrangler/local",
 });
 console.log((await runtime.ready).href);

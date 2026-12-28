@@ -7,14 +7,19 @@ const files = readdirSync("dist", {
 }).filter((f) => f.isFile());
 const assets = files.map((f) => {
   const path = `${f.parentPath}/${f.name}`.replaceAll("\\", "/");
-  const type = f.name.endsWith(".js")
-    ? "text/javascript"
-    : f.name.endsWith(".css")
-      ? "text/css"
-      : "text/html";
+  const type = {
+    js: "text/javascript",
+    css: "text/css",
+    html: "text/html",
+    webmanifest: "application/manifest+json",
+    png: "image/png",
+  }[f.name.split(".").pop()];
+  if (!type) throw Error("Unknown asset type");
   return [
     path === "dist/index.html" ? "/" : path.slice(4),
-    { type: `${type}; charset=utf-8`, body: readFileSync(path, "utf8") },
+    type === "image/png"
+      ? { type, body: readFileSync(path, "base64") }
+      : { type: `${type}; charset=utf-8`, body: readFileSync(path, "utf8") },
   ];
 });
 mkdirSync(".worker", { recursive: true });

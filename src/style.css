@@ -88,12 +88,14 @@ label {
   min-width: 0;
 }
 input,
+textarea,
 button {
   font: inherit;
   border-radius: 10px;
   min-height: 46px;
 }
-input {
+input,
+textarea {
   display: block;
   width: 100%;
   min-width: 0;
@@ -220,7 +222,7 @@ time {
     padding: 12px 15px;
     gap: 9px;
   }
-  label:first-child {
+  .item-input {
     grid-column: 1 / -1;
   }
   li {
@@ -308,5 +310,80 @@ time {
   fieldset {
     padding-block: 8px;
     row-gap: 7px;
+  }
+}
+#push {
+  margin-left: auto;
+  font-size: 13px;
+  min-width: 70px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  color: var(--green);
+  background: white;
+  white-space: nowrap;
+}
+#push[aria-pressed="true"] {
+  background: #dcefe4;
+}
+#push-status:not(:empty) {
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 360px) {
+  header:has(#push:not([hidden])) {
+    gap: 6px;
+  }
+  header:has(#push:not([hidden])) h1 {
+    font-size: 18px;
+  }
+}
+
+@media (min-width: 611px) {
+  .deadline label {
+    line-height: 32px;
+  }
+}
+.item-input {
+  min-width: 0;
+}
+.name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  margin: -11px 0 -5px;
+}
+#attach {
+  font-size: 13px;
+  background: transparent;
+  color: var(--green);
+  padding: 0 2px;
+  min-height: 44px;
+  min-width: 44px;
+}
+#note-field:not([hidden]) {
+  display: block;
+  margin-top: 8px;
+}
+textarea {
+  resize: vertical;
+  line-height: 1.35;
+}
+.note {
+  font-size: 14px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+@container (height < 400px) {
+  .name-row {
+    margin-top: -7px;
+  }
+  textarea {
+    height: 46px;
+  }
+  #note-field:not([hidden]) {
+    margin-top: 4px;
   }
 }
