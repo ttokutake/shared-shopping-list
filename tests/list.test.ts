@@ -70,3 +70,21 @@ it("orders deadlines, hides exactly at 24h, and cleans only expired rows", () =>
   store.clean(time + day + 100);
   expect(store.next()).toBe(null);
 });
+
+it("allows explicit null only and keeps undated items in insertion order", () => {
+  const { store } = setup();
+  const a = { ...add, id: crypto.randomUUID(), due: null };
+  const b = { ...a, id: crypto.randomUUID() };
+  expect(valid(a, time)).toBe(true);
+  expect(valid({ ...a, due: "" }, time)).toBe(false);
+  expect(valid({ ...a, issued: time - 600000 }, time)).toBe(false);
+  store.apply(a, "A", time);
+  store.apply(add, "A", time);
+  store.apply(b, "B", time);
+  const ids = () => store.read(time).map((i) => i.id);
+  expect(ids()).toEqual([add.id, a.id, b.id]);
+  store.apply({ kind: "buy", id: a.id, version: 0 }, "B", time);
+  expect(ids()).toEqual([add.id, b.id, a.id]);
+  store.apply({ kind: "undo", id: a.id, version: 1 }, "B", time);
+  expect(ids()).toEqual([add.id, a.id, b.id]);
+});

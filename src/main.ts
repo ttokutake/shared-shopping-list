@@ -15,6 +15,31 @@ const form = required(document.querySelector("form"));
 const fields = required(document.querySelector("fieldset"));
 const title = required(document.querySelector<HTMLInputElement>("#name"));
 const due = required(document.querySelector<HTMLInputElement>("#due"));
+const dateValue = required(document.querySelector("#date-value"));
+const clearDate = required(
+  document.querySelector<HTMLButtonElement>("#clear-date"),
+);
+function showDate() {
+  dateValue.textContent = due.value.replaceAll("-", "/") || "なし";
+  clearDate.hidden = !due.value;
+}
+due.oninput = showDate;
+due.onclick = () => {
+  // Keep the native input usable even when embedded browsers restrict showPicker.
+  if (!navigator.userActivation?.isActive) return;
+  try {
+    due.showPicker?.();
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+  }
+};
+clearDate.onclick = () => {
+  due.value = "";
+  // WebKit may retain an invalid form state after clearing a date with min.
+  due.setCustomValidity("");
+  showDate();
+  title.focus();
+};
 const message = required(document.querySelector<HTMLElement>("#message"));
 const sections = document.querySelectorAll("section");
 const template = required(document.querySelector("template"));
@@ -40,16 +65,20 @@ function row(item: Item) {
   ) as HTMLLIElement;
   required(li.querySelector("strong")).textContent = item.name;
   const date = required(li.querySelector("time"));
-  date.dateTime = item.due;
-  const current = today(now());
-  const when =
-    item.due === current
-      ? "今日"
-      : item.due === today(now() + day)
-        ? "明日"
-        : dateText.format(new Date(item.due));
-  date.textContent = `${when}まで`;
-  date.classList.toggle("soon", item.due <= current);
+  if (item.due === null) {
+    date.replaceWith("期限なし");
+  } else {
+    date.dateTime = item.due;
+    const current = today(now());
+    const when =
+      item.due === current
+        ? "今日"
+        : item.due === today(now() + day)
+          ? "明日"
+          : dateText.format(new Date(item.due));
+    date.textContent = `${when}まで`;
+    date.classList.toggle("soon", item.due <= current);
+  }
   required(li.querySelector("span")).textContent = item.author;
   const toggle = required(li.querySelector<HTMLButtonElement>(".toggle"));
   const { id, version } = item;
@@ -78,8 +107,8 @@ function draw() {
   const time = now();
   const items = visible(data.items, time);
   const current = today(time);
-  if (!due.value || due.value === due.min) due.value = current;
   due.min = current;
+  showDate();
   message.textContent = items.length ? "" : "買うものはありません";
   fields.disabled = false;
   sections.forEach((section, index) => {
@@ -113,7 +142,7 @@ form.onsubmit = (e) => {
   submit({
     kind: "add",
     name: title.value.trim(),
-    due: due.value,
+    due: due.value || null,
     id: crypto.randomUUID(),
     issued: Math.floor(now()),
   });
@@ -164,7 +193,10 @@ async function sync() {
   } catch {
     if (active !== controller) return;
     clear();
-    if (login) form.reset();
+    if (login) {
+      form.reset();
+      showDate();
+    }
     const button = document.createElement("button");
     message.textContent = login
       ? "ログインを確認してください"

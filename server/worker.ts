@@ -7,7 +7,9 @@ export class ShoppingList extends DurableObject {
   #store: Store;
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
-    this.#store = new Store(state.storage.sql);
+    this.#store = state.storage.transactionSync(
+      () => new Store(state.storage.sql),
+    );
   }
   async #schedule() {
     const next = this.#store.next();

@@ -4,13 +4,19 @@ export const today = (now: number) =>
 export interface Item {
   id: string;
   name: string;
-  due: string;
+  due: string | null;
   author: string;
   bought: number | null;
   version: number;
 }
 export type Change =
-  | { kind: "add"; id: string; name: string; due: string; issued: number }
+  | {
+      kind: "add";
+      id: string;
+      name: string;
+      due: string | null;
+      issued: number;
+    }
   | { kind: "buy" | "undo" | "delete"; id: string; version: number };
 export type Snapshot = { now: number; items: Item[]; viewer: string };
 export function valid(change: Change, now: number) {
@@ -26,11 +32,12 @@ export function valid(change: Change, now: number) {
       typeof name === "string" &&
       name.trim().length > 0 &&
       name.length <= 80 &&
-      typeof due === "string" &&
-      /^\d{4}-\d\d-\d\d$/.test(due) &&
-      due >= today(now) &&
-      Number.isFinite(Date.parse(due)) &&
-      new Date(due).toISOString().startsWith(due) &&
+      (due === null ||
+        (typeof due === "string" &&
+          /^\d{4}-\d\d-\d\d$/.test(due) &&
+          due >= today(now) &&
+          Number.isFinite(Date.parse(due)) &&
+          new Date(due).toISOString().startsWith(due))) &&
       Number.isSafeInteger(issued) &&
       issued <= now + 5000 &&
       issued > now - 600000
