@@ -1,0 +1,37 @@
+import { parseArgs } from "node:util";
+import { localRuntime } from "./runtime.mjs";
+
+const {
+  values: { port, host },
+} = parseArgs({
+  options: {
+    host: { type: "string", default: "127.0.0.1" },
+    port: { type: "string", default: "3000" },
+    strictPort: { type: "boolean" },
+  },
+});
+if (host !== "127.0.0.1") throw Error("Local only");
+const test = process.env.LIST_E2E === "1";
+// Only this local entry supplies an Access context. Never bundled by Wrangler.
+const entry = `
+import worker from "./worker.js";
+export { ShoppingList } from "./worker.js";
+export default {
+ async fetch(req,env){
+ const url=new URL(req.url)
+ if(!["localhost","127.0.0.1"].includes(url.hostname))return new Response(null,{status:403})
+ const origin=url.origin
+ url.protocol="https:"
+ const request=new Request(url,req)
+ if(req.headers.get("origin")===origin) request.headers.set("origin",url.origin)
+ const user=${test ? 'req.headers.get("x-test-user")' : '"a"'}
+ const access=user?{aud:user==="expired"?"old":"local",async getIdentity(){return {email:user+"@example.invalid"}}}:undefined
+ return worker.fetch(request,env,{access})
+ }
+}`;
+const runtime = localRuntime({
+  port: Number(port),
+  entry,
+  persist: test ? undefined : ".wrangler/local",
+});
+console.log((await runtime.ready).href);

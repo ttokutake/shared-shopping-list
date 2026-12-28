@@ -1,0 +1,11 @@
+{
+  "name": "shared-shopping-list",
+  "main": "server/worker.ts",
+  "compatibility_date": "2026-12-05",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "LIST", "class_name": "ShoppingList" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShoppingList"] }]
+}
