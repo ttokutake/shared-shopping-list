@@ -21,6 +21,33 @@ async function ownerOf(mf, user) {
 async function pair(mf) {
   return { a: await ownerOf(mf, "a"), b: await ownerOf(mf, "b") };
 }
+test("production AUD pin accepts only the authenticated app and both approved identities", async () => {
+  const aud = "d".repeat(64);
+  const audience = `sha256:${createHash("sha256").update(aud).digest("hex")}`;
+  for (const [authenticatedAudience, identity, status] of [
+    [aud, members[0], 200],
+    [aud, members[1], 200],
+    ["e".repeat(64), members[0], 403],
+    [audience, members[0], 403],
+    [aud, { ...members[0], email: "other@example.invalid" }, 403],
+  ]) {
+    const mf = localRuntime({ audience, authenticatedAudience, identity });
+    try {
+      for (const url of [origin, api, "/sw.js", "/manifest.webmanifest"].map(
+        (u) => new URL(u, origin),
+      )) {
+        const response = await mf.dispatchFetch(url.href);
+        assert.equal(response.status, status);
+        assert.equal(
+          response.headers.get("cache-control"),
+          "private, no-store",
+        );
+      }
+    } finally {
+      await mf.dispose();
+    }
+  }
+});
 const forged = {
   "cf-access-jwt-assertion": "forged",
   "cf-access-authenticated-user-email": members[0].email,

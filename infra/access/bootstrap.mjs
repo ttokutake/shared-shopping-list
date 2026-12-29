@@ -14,15 +14,20 @@ const record = (value) =>
   !!value && Object.getPrototypeOf(value) === Object.prototype;
 const unique = (values) => new Set(values).size === values.length;
 
-function context(env) {
+export function context(env) {
+  const push = env.GITHUB_EVENT_NAME === "push";
+  const workflow = push ? "ci" : "access-bootstrap";
   checked(
     env.GITHUB_REPOSITORY === "ttokutake/shared-shopping-list" &&
       env.GITHUB_WORKFLOW_REF ===
-        "ttokutake/shared-shopping-list/.github/workflows/access-bootstrap.yml@refs/heads/main" &&
-      env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+        `ttokutake/shared-shopping-list/.github/workflows/${workflow}.yml@refs/heads/main` &&
+      (push
+        ? env.GITHUB_REPOSITORY_ID === "1515280454"
+        : ["schedule", "workflow_run"].includes(env.GITHUB_EVENT_NAME) ||
+          (env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+            env.GITHUB_ACTOR === "ttokutake" &&
+            env.GITHUB_TRIGGERING_ACTOR === "ttokutake")) &&
       env.GITHUB_REF === "refs/heads/main" &&
-      env.GITHUB_ACTOR === "ttokutake" &&
-      env.GITHUB_TRIGGERING_ACTOR === "ttokutake" &&
       env.GITHUB_REF_PROTECTED === "true" &&
       env.GITHUB_RUN_ATTEMPT === "1" &&
       text(env.GITHUB_SHA, hex64) &&
@@ -32,6 +37,26 @@ function context(env) {
       !env.NODE_DEBUG &&
       !env.NODE_OPTIONS,
   );
+}
+
+// Bind the two job outputs to this account, attempt, commit and tested files.
+// Only the protected CI workflow can provide these values via needs.audit.
+export function releaseScope(env, audience) {
+  context(env);
+  checked(
+    env.GITHUB_EVENT_NAME === "push" &&
+      text(env.GITHUB_RUN_ID, /^[1-9][0-9]+$/) &&
+      text(env.CLOUDFLARE_ACCOUNT_ID, hex32) &&
+      text(env.MANIFEST, hex64) &&
+      text(audience, hex64),
+  );
+  return fingerprint([
+    env.GITHUB_RUN_ID,
+    env.GITHUB_SHA,
+    env.CLOUDFLARE_ACCOUNT_ID,
+    env.MANIFEST,
+    audience,
+  ]);
 }
 
 async function readJson(response) {
@@ -228,7 +253,8 @@ export async function inspect(env, request, trust = trusted) {
     progress.stage = "PIN_STATE";
     const initial = trust.policyTag === null && trust.appPin === null;
     checked(
-      initial || (text(trust.policyTag, hex64) && text(trust.appPin, hex64)),
+      (initial && env.GITHUB_EVENT_NAME === "workflow_dispatch") ||
+        (text(trust.policyTag, hex64) && text(trust.appPin, hex64)),
     );
     const get = reader(account, token, request, progress);
     const { result: worker } = await get(
@@ -311,7 +337,11 @@ export async function inspect(env, request, trust = trusted) {
         duration: seconds(own.session_duration),
       };
     }
-    return { ok: true, stage: "OWN_BINDING_OK" };
+    return {
+      ok: true,
+      stage: "OWN_BINDING_OK",
+      audience: digest(shoppingDetail.aud),
+    };
   } catch {
     return { ok: false, ...progress };
   }

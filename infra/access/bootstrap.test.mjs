@@ -92,7 +92,7 @@ function initialFixture() {
   });
   return f;
 }
-async function exercise(f, overrides = {}) {
+async function exercise(f, overrides = {}, output = () => assert.fail()) {
   const logs = [],
     calls = [];
   const request = async (url, options) => {
@@ -108,6 +108,7 @@ async function exercise(f, overrides = {}) {
     request,
     (s) => logs.push(s),
     f.trust,
+    output,
   );
   const raw = logs.join("\n");
   assert.match(
@@ -368,4 +369,53 @@ test("denied scope, redirection, bad response and exceptions never expose values
     f.table.set(root + workerPath, bad);
     assert.equal((await exercise(f)).code, 1);
   }
+});
+test("only a pinned push exports an AUD digest and a scope, never a credential", async () => {
+  const ci = {
+    GITHUB_WORKFLOW_REF:
+      "ttokutake/shared-shopping-list/.github/workflows/ci.yml@refs/heads/main",
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_RUN_ID: "12345",
+    GITHUB_REPOSITORY_ID: "1515280454",
+    MANIFEST: "7".repeat(64),
+    GITHUB_OUTPUT: "isolated",
+  };
+  let writes = 0;
+  const sink = (path, body) => {
+    writes++;
+    assert.equal(path, "isolated");
+    assert.equal(
+      body,
+      `audience=${hash("d".repeat(64))}\nscope=${digest(["12345", sha, account, ci.MANIFEST, hash("d".repeat(64))])}\n`,
+    );
+  };
+  assert.equal((await exercise(fixture(), ci, sink)).code, 0);
+  for (const change of [
+    { GITHUB_REPOSITORY_ID: "1" },
+    { GITHUB_EVENT_NAME: "workflow_run" },
+    { GITHUB_REF_PROTECTED: "false" },
+    { GITHUB_RUN_ATTEMPT: "2" },
+    { MANIFEST: "" },
+  ])
+    assert.equal(
+      (await exercise(fixture(), { ...ci, ...change }, sink)).code,
+      1,
+    );
+  for (const event of ["schedule", "workflow_run"])
+    assert.equal(
+      (await exercise(fixture(), { GITHUB_EVENT_NAME: event }, sink)).code,
+      0,
+    );
+  assert.equal((await exercise(initialFixture(), ci, sink)).n, 0);
+  for (const fail of [
+    (f) => (f.detail.aud = "7".repeat(64)),
+    (f) => (f.worker.subdomain.previews_enabled = true),
+    (f) => (f.app.policies[0].id = id(9)),
+    (f) => f.table.set(`https://${host}/`, () => new Response("public")),
+  ]) {
+    const f = fixture();
+    fail(f);
+    assert.equal((await exercise(f, ci, sink)).code, 1);
+  }
+  assert.equal(writes, 1);
 });
