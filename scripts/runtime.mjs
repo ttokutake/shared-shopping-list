@@ -22,6 +22,7 @@ export function localRuntime({
   audience = "local",
   authenticatedAudience = "local",
   allowed = JSON.stringify(members.map((m) => m.email)),
+  offline = false,
   mockPush = false,
   vapid = mockPush ? testVapid() : undefined,
 } = {}) {
@@ -31,12 +32,20 @@ export function localRuntime({
   return new Miniflare({
     host: "127.0.0.1",
     cf: false,
-    unsafeInspectDurableObjects: (!entry || mockPush) && !persist,
+    unsafeInspectDurableObjects: (!entry || mockPush || offline) && !persist,
     port,
     resourcePersistencePath: persist,
     telemetry: { enabled: false },
     workers: [
       {
+        dev: offline
+          ? {
+              outboundService: {
+                type: "fetcher",
+                handler: () => new Response(null, { status: 403 }),
+              },
+            }
+          : undefined,
         config: {
           name: config.name,
           compatibilityDate: config.compatibility_date,
