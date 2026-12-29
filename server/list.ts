@@ -1,76 +1,63 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { type Change, type Item, purchaseRetention } from "../src/model.ts";
-import { Profiles } from "./profiles.ts";
+import {
+  type Change,
+  type Item,
+  normalizeName,
+  purchaseRetention,
+  retryWindow,
+} from "../src/model.ts";
 
 export class Store {
-  readonly profiles: Profiles;
   private sql: SqlStorage;
+  private sweepAt = Infinity;
+  // Only this DO writes items. Invalidate before writes, including a rollback.
+  private oldestPurchase: number | null | undefined;
   constructor(sql: SqlStorage) {
     this.sql = sql;
-    this.profiles = new Profiles(sql);
-    // The initial release already permits NULL. Only rebuild a stricter legacy table.
-    const columns = sql
-      .exec<{ name: string; notnull: number }>("PRAGMA table_info(items)")
-      .toArray();
-    const hasAccount = columns.some((c) => c.name === "author_account");
-    const hasMessage = columns.some((column) => column.name === "message");
-    const requiredDue = columns.some(
-      (column) => column.name === "due" && column.notnull === 1,
-    );
-    if (requiredDue) sql.exec("ALTER TABLE items RENAME TO items_required_due");
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, name TEXT, due TEXT, author TEXT, bought INTEGER, version INTEGER DEFAULT 0)",
-    );
-    if (requiredDue || !hasMessage)
-      sql.exec("ALTER TABLE items ADD COLUMN message TEXT NOT NULL DEFAULT ''");
-    if (requiredDue || !hasAccount)
-      sql.exec("ALTER TABLE items ADD COLUMN author_account TEXT");
-    if (requiredDue) {
-      const fields = [
-        "rowid,id,name,due,author,bought,version",
-        ...(hasMessage ? ["message"] : []),
-        ...(hasAccount ? ["author_account"] : []),
-      ].join(",");
-      sql.exec(
-        `INSERT INTO items(${fields}) SELECT ${fields} FROM items_required_due`,
-      );
-      sql.exec("DROP TABLE items_required_due");
-    }
-
-    // Only identifiers survive an early deletion, until add retries expire.
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS additions (id TEXT PRIMARY KEY, until INTEGER)",
-    );
+  }
+  // Reuse normal traffic. No timer, Alarm or SQL scan on an early poll.
+  sweep(now: number) {
+    this.sql.exec("DELETE FROM additions WHERE until<=?", now);
+    this.sweepAt =
+      this.sql
+        .exec<{ t: number | null }>("SELECT min(until) AS t FROM additions")
+        .one().t ?? Infinity;
   }
   read(now: number) {
+    if (now >= this.sweepAt) this.sweep(now);
     return this.sql
       .exec<Item & Record<string, string | number | null>>(
         `SELECT i.id,i.name,i.due,i.message,i.bought,i.version,
-                COALESCE(p.name, i.author || '（旧）', '不明') AS author
-         FROM items i LEFT JOIN profiles p ON p.account=i.author_account
+                CASE WHEN trim(author)<>'' THEN author ELSE '不明' END AS author
+         FROM items i
          WHERE bought IS NULL OR bought > ?
          ORDER BY bought IS NOT NULL, due IS NULL, due, i.rowid`,
         now - purchaseRetention,
       )
       .toArray();
   }
-  apply(c: Change, account: string, now: number) {
+  apply(c: Change, now: number) {
+    this.oldestPurchase = undefined;
     if (c.kind === "add") {
+      const author = normalizeName(c.author);
+      if (!author) return false;
+      const until = c.issued + retryWindow;
       if (
         this.sql.exec(
           "INSERT OR IGNORE INTO additions VALUES (?,?)",
           c.id,
-          c.issued + 600000,
+          until,
         ).rowsWritten
       ) {
+        this.sweepAt = Math.min(this.sweepAt, until);
         return (
           this.sql.exec(
-            "INSERT OR IGNORE INTO items(id,name,due,message,author_account) VALUES (?,?,?,?,?)",
+            "INSERT OR IGNORE INTO items(id,name,due,message,author) VALUES (?,?,?,?,?)",
             c.id,
             c.name.trim(),
             c.due,
             c.message?.trim() ?? "",
-            account,
+            author,
           ).rowsWritten > 0
         );
       }
@@ -95,13 +82,16 @@ export class Store {
     }
     return false;
   }
-  clean(now: number) {
+  clean(now: number, alarm = false) {
+    this.oldestPurchase = undefined;
     this.sql.exec("DELETE FROM items WHERE bought<=?", now - purchaseRetention);
-    this.sql.exec("DELETE FROM additions WHERE until<=?", now);
+    if (alarm || now >= this.sweepAt) this.sweep(now);
   }
   next() {
-    return this.sql
+    if (this.oldestPurchase !== undefined) return this.oldestPurchase;
+    this.oldestPurchase = this.sql
       .exec<{ t: number | null }>("SELECT min(bought) AS t FROM items")
       .one().t;
+    return this.oldestPurchase;
   }
 }

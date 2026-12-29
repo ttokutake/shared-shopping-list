@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -12,21 +13,13 @@ const headers = { "content-type": "application/json", origin };
 const profile = `${origin}/api/profile`;
 const userHeaders = (user) =>
   user ? { ...headers, "x-test-user": user } : headers;
-async function enroll(mf, index = 0, user) {
-  const options = { headers: userHeaders(user) };
-  const result = await mf.dispatchFetch(profile, options);
-  assert.equal(result.status, 200);
-  const { owner, revision } = await result.json();
-  const res = await mf.dispatchFetch(profile, {
-    ...options,
-    method: "POST",
-    body: JSON.stringify({ owner, revision, name: members[index].name }),
-  });
-  assert.equal(res.status, 200);
-  return owner;
+async function ownerOf(mf, user) {
+  const response = await mf.dispatchFetch(api, { headers: userHeaders(user) });
+  assert.equal(response.status, 200);
+  return (await response.json()).owner;
 }
-async function enrollPair(mf) {
-  return { a: await enroll(mf, 0, "a"), b: await enroll(mf, 1, "b") };
+async function pair(mf) {
+  return { a: await ownerOf(mf, "a"), b: await ownerOf(mf, "b") };
 }
 const forged = {
   "cf-access-jwt-assertion": "forged",
@@ -93,7 +86,7 @@ test("direct bundle refuses forged credentials, missing user identifiers and inv
 test("workerd schedules the next real alarm, then physically deletes without HTTP traffic", async () => {
   const mf = localRuntime({ identity: members[0] });
   try {
-    const owner = await enroll(mf);
+    const owner = await ownerOf(mf);
     const send = async (change) => {
       const response = await mf.dispatchFetch(
         api,
@@ -121,6 +114,7 @@ test("workerd schedules the next real alarm, then physically deletes without HTT
     const id = crypto.randomUUID();
     const add = {
       kind: "add",
+      author: members[0].name,
       id,
       issued: now,
       due: "2099-12-31",
@@ -183,12 +177,13 @@ test("a second identity sees persisted SQLite data after restarting workerd", as
   const id = crypto.randomUUID();
   const first = localRuntime({ identity: members[0], persist });
   try {
-    const owner = await enroll(first);
+    const owner = await ownerOf(first);
     const response = await first.dispatchFetch(api, {
       method: "POST",
       headers,
       body: JSON.stringify({
         kind: "add",
+        author: members[0].name,
         owner,
         id,
         issued: Date.now(),
@@ -203,10 +198,8 @@ test("a second identity sees persisted SQLite data after restarting workerd", as
   }
   const second = localRuntime({ identity: members[1], persist });
   try {
-    await enroll(second, 1);
     const response = await second.dispatchFetch(api);
-    const { items, viewer } = await response.json();
-    assert.equal(viewer, members[1].name);
+    const { items } = await response.json();
     assert.equal(items[0].id, id);
     assert.equal(items[0].author, members[0].name);
   } finally {
@@ -222,7 +215,7 @@ test("legacy required dates migrate on DO restart without losing rows or retry r
       "ShoppingList",
       { name: "household" },
     ];
-    const owner = await enroll(mf);
+    const owner = await ownerOf(mf);
     const send = async (change) => {
       const res = await mf.dispatchFetch(
         api,
@@ -239,6 +232,7 @@ test("legacy required dates migrate on DO restart without losing rows or retry r
     };
     const add = (name, due) => ({
       kind: "add",
+      author: members[0].name,
       id: crypto.randomUUID(),
       name,
       due,
@@ -252,15 +246,10 @@ test("legacy required dates migrate on DO restart without losing rows or retry r
     await send(rice);
     await send({ kind: "delete", id: removed.id, version: 0 });
     const previous = await send({ kind: "buy", id: milk.id, version: 0 });
-    for (const row of previous) row.author += "（旧）";
     const sql = await mf.unsafeGetDurableObjectStorage(...target);
     const retryRows = "SELECT * FROM additions ORDER BY id";
     const itemRows = "SELECT rowid,* FROM items ORDER BY rowid";
     const retries = await sql.exec(retryRows);
-    await sql.exec(
-      "UPDATE items SET author=?,author_account=NULL",
-      members[0].name,
-    );
     const saved = await sql.exec(itemRows);
     // Reproduce the stricter schema in this isolated test database.
     await sql.exec("ALTER TABLE items RENAME TO seed");
@@ -338,7 +327,7 @@ test("real DO only queues committed changes for partner devices and cleans expir
   const partner = receiver();
   const mf = pairedTest(vapid);
   try {
-    const owners = await enrollPair(mf);
+    const owners = await pair(mf);
     const post = async (user, path, body, status = 200) => {
       const r = await mf.dispatchFetch(origin + path, {
         method: "POST",
@@ -397,8 +386,6 @@ test("real DO only queues committed changes for partner devices and cleans expir
       );
     assert.deepEqual(await push("a", a), { enabled: true });
     assert.deepEqual(await push("b", b), { enabled: true });
-    await post("a", "/api/profile", { revision: 1, name: "改名" });
-    await post("b", "/api/profile", { revision: 1, name: "あおい" });
     assert.deepEqual(await push("a", a, "status"), { enabled: true });
     await push("b", a, "enable", 409);
     await push("b", a, "disable", 409);
@@ -410,6 +397,7 @@ test("real DO only queues committed changes for partner devices and cleans expir
     );
     const add = {
       kind: "add",
+      author: members[0].name,
       id: crypto.randomUUID(),
       name: "非公開テスト",
       message: "通知に載せない",
@@ -516,7 +504,7 @@ test("workerd fails closed for mismatched VAPID keys while the list remains avai
   };
   const mf = pairedTest(vapid);
   try {
-    const owner = await enroll(mf, 0, "a");
+    const owner = await ownerOf(mf, "a");
     const user = { "x-test-user": "a" };
     const res = await mf.dispatchFetch(api, { headers: user });
     assert.equal(res.status, 200);
@@ -552,7 +540,7 @@ test("FCM and Mozilla each receive one verifiable ciphertext for the other user'
   const vapid = testVapid(),
     mf = pairedTest(vapid);
   try {
-    const owners = await enrollPair(mf);
+    const owners = await pair(mf);
     const post = async (user, path, fields, expected = 200) => {
       const response = await mf.dispatchFetch(origin + path, {
         method: "POST",
@@ -597,6 +585,7 @@ test("FCM and Mozilla each receive one verifiable ciphertext for the other user'
     }
     const add = {
       kind: "add",
+      author: members[0].name,
       id: crypto.randomUUID(),
       name: "秘密の品名",
       message: "秘密の補足",
@@ -657,53 +646,18 @@ function client(mf, user) {
   };
 }
 
-test("an Access-approved outsider cannot register first or race the two permitted accounts", async () => {
+test("only the two verified UUIDs can use the household, even across restart", async () => {
   const mf = pairedTest(testVapid());
   try {
     const outsider = client(mf, "c");
     for (const url of [origin, profile, api, `${origin}/sw.js`])
       await outsider(url, null, 403, forged);
-    const clients = ["a", "b"].map((user) => client(mf, user));
-    const profiles = await Promise.all(clients.map((call) => call(profile)));
-    for (const p of profiles) assert.equal(p.viewer, null);
-    const first = { owner: profiles[0].owner, name: "誤登録", revision: 0 };
-    await outsider(profile, first, 403, forged);
-    await Promise.all([
-      outsider(profile, first, 403),
-      ...clients.map((call, i) =>
-        call(profile, {
-          owner: profiles[i].owner,
-          name: members[i].name,
-          revision: 0,
-        }),
-      ),
-    ]);
-    const db = await mf.unsafeGetDurableObjectStorage(
-      "shared-shopping-list",
-      "ShoppingList",
-      { name: "household" },
-    );
-    const rows = await db.exec("SELECT * FROM profiles");
-    assert.equal(rows.length, 2);
-    assert.doesNotMatch(JSON.stringify(rows), /@example|00000000-0000-4000/);
-    for (const user of ["c", "switched", "recycled"]) {
-      const deny = client(mf, user);
-      for (const url of [profile, api]) await deny(url, null, 403);
-      await deny(profile, { ...first, revision: 1 }, 403);
-      await deny(
-        api,
-        {
-          owner: first.owner,
-          kind: "add",
-          id: crypto.randomUUID(),
-          issued: Date.now(),
-          due: null,
-          name: "誤登録",
-        },
-        403,
-      );
-    }
-    assert.deepEqual((await clients[0](api)).items, []);
+    const [a, b] = await Promise.all(["a", "b"].map((u) => client(mf, u)(api)));
+    assert.notEqual(a.owner, b.owner);
+    await mf.unsafeEvictDurableObject(...target);
+    for (const u of ["c", "switched", "recycled"])
+      await client(mf, u)(api, null, 403);
+    assert.equal((await client(mf, "reauth")(api)).owner, a.owner);
   } finally {
     await mf.dispose();
   }
@@ -716,7 +670,7 @@ test("allowlist order and case do not change ownership, but a replacement never 
   const original = localRuntime({ identity, persist });
   let owner;
   try {
-    owner = await enroll(original);
+    owner = await ownerOf(original);
   } finally {
     await original.dispose();
   }
@@ -741,35 +695,26 @@ test("allowlist order and case do not change ownership, but a replacement never 
   }
 });
 
-test("profile edits are bound to verified UUIDs, versioned, private and reflected on previous purchases", async () => {
+const target = ["shared-shopping-list", "ShoppingList", { name: "household" }];
+const pushUrl = `${origin}/api/push`;
+test("names are validated item snapshots, not identity or permission to write", async () => {
   const mf = pairedTest(testVapid());
   try {
     const a = client(mf, "a"),
-      b = client(mf, "b"),
-      again = client(mf, "reauth");
-    const { owner } = await a(profile);
-    const first = { owner, name: "Ａｏ", revision: 0 };
-    const change = {
+      b = client(mf, "b");
+    const { owner } = await a(api);
+    const other = (await b(api)).owner;
+    await a(profile, null, 404);
+    await a(profile, { owner, name: "旧", revision: 1 }, 404);
+    const add = {
       owner,
-      kind: "add",
       id: crypto.randomUUID(),
-      issued: Date.now(),
+      kind: "add",
+      name: "牛乳",
       due: null,
-      name: "パン",
+      issued: Date.now(),
     };
-    const unregistered = await a(api, null, 428);
-    assert.deepEqual(unregistered, { owner, viewer: null, revision: 0 });
-    await a(api, change, 403);
-    const sub = {
-      owner,
-      action: "enable",
-      subscription: {
-        endpoint: `https://web.push.apple.com/${crypto.randomUUID()}`,
-        keys: receiver().keys,
-        expirationTime: null,
-      },
-    };
-    await a(`${origin}/api/push`, sub, 403);
+    await a(api, add, 403);
     for (const value of [
       null,
       ["x"],
@@ -783,105 +728,188 @@ test("profile edits are bound to verified UUIDs, versioned, private and reflecte
       "\ud800",
       "test@example.invalid",
     ])
-      await a(profile, { ...first, name: value }, 400);
-    for (const fields of [
-      { revision: -1 },
-      { revision: "0" },
-      { account: "b" },
-      { user_uuid: members[1].user_uuid },
-    ])
-      await a(profile, { ...first, ...fields }, 400);
-    for (const body of [null, first])
-      await a(profile, body, 403, { origin: "https://other.invalid" });
-    await a(profile, first, 403, { "content-type": "text/plain" });
-    await b(profile, first, 403);
-    await a(profile, first);
-    await again(profile, first);
-    assert.deepEqual(await again(profile), {
-      owner,
-      viewer: "Ao",
-      revision: 1,
+      await a(api, { ...add, author: value }, 400);
+    const first = { ...add, author: " Ａｏ " };
+    await b(api, first, 403);
+    await a(api, first, 403, { origin: "https://wrong.invalid" });
+    await a(api, first, 403, { "content-type": "text/plain" });
+    await a(api, first);
+    await b(api, { owner: other, kind: "buy", id: add.id, version: 0 });
+    await a(api, { ...first, author: "新名" });
+    await b(api, { ...first, owner: other, id: crypto.randomUUID() });
+    const snapshot = await a(api, {
+      ...first,
+      id: crypto.randomUUID(),
+      author: "新名",
     });
-    const other = (await b(profile)).owner;
-    await b(profile, { owner: other, revision: 0, name: " ao " }, 409);
-    await b(profile, { owner: other, revision: 0, name: "別人" });
-    await a(profile, { owner: other, revision: 1, name: "偽名" }, 403);
-    await a(api, change);
-    await b(api, { owner: other, kind: "buy", id: change.id, version: 0 });
-    await a(`${origin}/api/push`, sub);
-    await again(profile, { owner, revision: 1, name: "雪" });
-    await a(profile, { owner, revision: 1, name: "上書き" }, 412);
-    await b(profile, { owner: other, revision: 1, name: "Ao" });
     assert.deepEqual(
-      await again(`${origin}/api/push`, { ...sub, action: "status" }),
-      { enabled: true },
+      snapshot.items.map((x) => x.author),
+      ["Ao", "新名", "Ao"],
     );
-    await b(`${origin}/api/push`, { ...sub, owner: other }, 409);
-    const { items } = await again(api, change);
-    assert.equal(items.length, 1);
-    assert.equal(items[0].author, "雪");
-    assert.equal(items[0].version, 1);
-    assert.ok(items[0].bought);
-    assert.deepEqual((await b(api)).items, items);
+    assert.equal(snapshot.items[2].version, 1);
+    assert.ok(snapshot.items[2].bought);
+    assert.equal(Object.hasOwn(snapshot, "viewer"), false);
+    assert.equal(Object.hasOwn(snapshot, "revision"), false);
+    assert.deepEqual((await b(api)).items, snapshot.items);
+    const db = await mf.unsafeGetDurableObjectStorage(...target);
+    assert.deepEqual(
+      await db.exec("SELECT 1 FROM sqlite_master WHERE name='profiles'"),
+      [],
+    );
   } finally {
     await mf.dispose();
   }
 });
-
-test("legacy email subscriptions and queued deliveries never transfer to a newly registered namesake", async () => {
+// Previous release's opaque synthetic identifiers. Never pass these through HTTP.
+function legacyPin(i) {
+  const hash = (...v) =>
+    createHash("sha256").update(JSON.stringify(v)).digest("base64");
+  return {
+    account: `uid:${hash("account", "local", members[i].user_uuid)}`,
+    binding: hash(
+      "grant",
+      "local",
+      members.map((m) => m.email),
+      i,
+    ),
+  };
+}
+async function seedProfile(db, unbound = false) {
+  await db.exec(
+    "CREATE TABLE profiles(account TEXT PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL, slot INTEGER NOT NULL UNIQUE CHECK(slot IN (1,2)))",
+  );
+  const { account, binding } = legacyPin(0);
+  await db.exec("INSERT INTO profiles VALUES(?,'当時の名前',3,1)", account);
+  if (!unbound) {
+    await db.exec("ALTER TABLE profiles ADD COLUMN binding TEXT");
+    await db.exec("CREATE UNIQUE INDEX profile_binding ON profiles(binding)");
+    await db.exec("UPDATE profiles SET binding=?", binding);
+  }
+  await db.exec("ALTER TABLE items ADD COLUMN author_account TEXT");
+  await db.exec(
+    "INSERT INTO items(rowid,id,name,due,message,bought,version,author_account) VALUES(9,?,'米','2099-02-01','特売',?,7,?)",
+    crypto.randomUUID(),
+    Date.now() - 86400000,
+    account,
+  );
+  await db.exec(
+    "INSERT INTO items(rowid,id,name,author) VALUES(14,?,'牛乳','旧名')",
+    crypto.randomUUID(),
+  );
+  await db.exec(
+    "INSERT INTO items(rowid,id,name,author_account) VALUES(26,?,'パン','missing')",
+    crypto.randomUUID(),
+  );
+  await db.exec(
+    "INSERT INTO additions VALUES(?,?)",
+    crypto.randomUUID(),
+    Date.now() + 600000,
+  );
+}
+async function seedDevice(db, account) {
+  const endpoint = `https://web.push.apple.com/${crypto.randomUUID()}`,
+    keys = receiver().keys;
+  await db.exec(
+    "INSERT INTO devices VALUES(?,?,?,?,?)",
+    endpoint,
+    account,
+    keys.p256dh,
+    keys.auth,
+    Date.now() + 600000,
+  );
+  const now = Date.now();
+  await db.exec(
+    "INSERT INTO deliveries VALUES(?,?,?,?,?,?)",
+    crypto.randomUUID(),
+    endpoint,
+    "add",
+    now + 300000,
+    0,
+    now + 240000,
+  );
+  return { endpoint, keys, expirationTime: null };
+}
+test("migrate author and proven device once, preserve identifiers and retries, discard ambiguous destinations", async () => {
   const mf = pairedTest(testVapid());
   try {
-    const a = client(mf, "a");
-    await a(profile);
-    const target = [
-      "shared-shopping-list",
-      "ShoppingList",
-      { name: "household" },
-    ];
+    let db = await mf.unsafeGetDurableObjectStorage(...target);
+    await seedProfile(db);
+    const good = await seedDevice(db, legacyPin(0).account);
+    await seedDevice(db, "legacy-hash");
+    const items =
+      "SELECT rowid,id,name,due,message,bought,version FROM items ORDER BY rowid";
+    const before = await db.exec(items),
+      retry = await db.exec("SELECT * FROM additions");
+    for (let i = 0; i < 2; i++) {
+      await mf.unsafeEvictDurableObject(...target);
+      const snapshot = await client(mf, "a")(api);
+      db = await mf.unsafeGetDurableObjectStorage(...target);
+      assert.deepEqual(
+        snapshot.items.map((x) => x.author),
+        ["旧名", "不明", "当時の名前"],
+      );
+      assert.deepEqual(await db.exec(items), before);
+      assert.deepEqual(await db.exec("SELECT * FROM additions"), retry);
+      assert.deepEqual(
+        await db.exec("SELECT name FROM sqlite_master WHERE name='profiles'"),
+        [],
+      );
+      assert.equal(
+        (await db.exec("PRAGMA table_info(items)")).some(
+          (c) => c.name === "author_account",
+        ),
+        false,
+      );
+      for (const table of ["devices", "deliveries"]) {
+        const rows = await db.exec(`SELECT endpoint FROM ${table}`);
+        assert.ok(rows.length === 1 && rows[0].endpoint === good.endpoint);
+      }
+      assert.deepEqual(
+        await client(mf, "a")(pushUrl, {
+          owner: snapshot.owner,
+          subscription: good,
+          action: "status",
+        }),
+        { enabled: true },
+      );
+      await client(mf, "b")(
+        pushUrl,
+        { owner: await ownerOf(mf, "b"), subscription: good, action: "enable" },
+        409,
+      );
+    }
+  } finally {
+    await mf.dispose();
+  }
+});
+test("unbound legacy account needs the original UUID and does not inherit subscriptions", async () => {
+  const mf = pairedTest(testVapid());
+  try {
     const db = await mf.unsafeGetDurableObjectStorage(...target);
-    const endpoint = `https://web.push.apple.com/${crypto.randomUUID()}`;
-    const keys = receiver().keys;
-    await db.exec(
-      "INSERT INTO devices VALUES(?,?,?,?,?)",
-      endpoint,
-      "legacy-hash",
-      keys.p256dh,
-      keys.auth,
-      Date.now() + 600000,
-    );
-    await db.exec(
-      "INSERT INTO deliveries VALUES(?,?,?,?,?,?)",
-      crypto.randomUUID(),
-      endpoint,
-      "add",
-      Date.now() + 300000,
-      0,
-      Date.now(),
-    );
+    await seedProfile(db, true);
+    await seedDevice(db, legacyPin(0).account);
     await mf.unsafeEvictDurableObject(...target);
-    const owners = await enrollPair(mf);
-    await a(
-      `${origin}/api/push`,
-      {
-        owner: owners.a,
-        action: "status",
-        subscription: { keys, endpoint, expirationTime: null },
-      },
-      409,
-    );
-    await client(mf, "b")(api, {
-      owner: owners.b,
-      kind: "add",
-      id: crypto.randomUUID(),
-      issued: Date.now(),
-      due: null,
-      name: "みそ",
-    });
+    await client(mf, "recycled")(api, null, 403);
+    await pair(mf);
     const upgraded = await mf.unsafeGetDurableObjectStorage(...target);
-    assert.deepEqual(await upgraded.exec("SELECT account FROM devices"), [
-      { account: "legacy-hash" },
-    ]);
-    assert.deepEqual(await upgraded.exec("SELECT * FROM deliveries"), []);
+    for (const table of ["devices", "deliveries"])
+      assert.deepEqual(await upgraded.exec(`SELECT 1 FROM ${table}`), []);
+  } finally {
+    await mf.dispose();
+  }
+});
+test("changed household blocks all use and queued deliveries", async () => {
+  const mf = pairedTest(testVapid());
+  try {
+    const db = await mf.unsafeGetDurableObjectStorage(...target);
+    await seedProfile(db);
+    await db.exec("UPDATE profiles SET binding='different'");
+    await seedDevice(db, legacyPin(0).account);
+    await mf.unsafeEvictDurableObject(...target);
+    await client(mf, "a")(api, null, 403);
+    await client(mf, "b")(api, null, 403);
+    const upgraded = await mf.unsafeGetDurableObjectStorage(...target);
+    assert.deepEqual(await upgraded.exec("SELECT 1 FROM deliveries"), []);
     assert.deepEqual(
       await upgraded.exec("SELECT 1 FROM sqlite_master WHERE name='sent'"),
       [],
@@ -891,112 +919,48 @@ test("legacy email subscriptions and queued deliveries never transfer to a newly
   }
 });
 
-test("two devices cannot overwrite each other's profile changes with a stale revision", async () => {
-  const mf = pairedTest(testVapid());
-  try {
-    const owner = await enroll(mf, 0, "a");
-    const requests = ["a", "reauth"].map((user, i) => ({
-      method: "POST",
-      headers: userHeaders(user),
-      body: JSON.stringify({ owner, name: ["春空", "秋空"][i], revision: 1 }),
-    }));
-    const results = await Promise.all(
-      requests.map((options) => mf.dispatchFetch(profile, options)),
-    );
-    assert.deepEqual(results.map((r) => r.status).sort(), [200, 412]);
-    const winner = requests[results.findIndex((r) => r.status === 200)];
-    const expected = JSON.parse(winner.body);
-    const current = client(mf, "a");
-    await current(profile, expected);
-    assert.deepEqual(await current(profile), {
-      owner,
-      viewer: expected.name,
-      revision: 2,
+// A test-only DO reads the same isolated storage before and after the real
+// constructor fails. No alternate entry or inspection route ships in the bundle.
+test("a late migration failure rolls back the author rewrite, DDL and access pins", async () => {
+  await mkdir("test-results", { recursive: true });
+  const persist = await mkdtemp(resolve("test-results/rollback-"));
+  const inspect = async (seed) => {
+    const mf = localRuntime({
+      persist,
+      entry: `
+   import {DurableObject} from "cloudflare:workers";
+   export class ShoppingList extends DurableObject {
+    fetch(req){
+     const {sql,kv}=this.ctx.storage;
+     if(req.method==="POST"){
+       sql.exec("CREATE TABLE items(id TEXT PRIMARY KEY,name TEXT,author TEXT,author_account TEXT,due TEXT,bought INTEGER,version INTEGER)");
+       sql.exec("INSERT INTO items VALUES('id','bread',NULL,'uid:1',NULL,NULL,3)");
+       sql.exec("CREATE TABLE profiles(account TEXT PRIMARY KEY,name TEXT,binding TEXT)");
+       sql.exec("INSERT INTO profiles VALUES('uid:1','old','mock')");
+       // Last step of the migration cannot clean this malformed retry table.
+       sql.exec("CREATE TABLE additions(id TEXT PRIMARY KEY)");
+     }
+     return Response.json({items:sql.exec("SELECT rowid,* FROM items").toArray(),profiles:sql.exec("SELECT * FROM profiles").toArray(),pinned:!!kv.get("access")});
+    }
+   }
+   export default {fetch(req,env){return env.LIST.get(env.LIST.idFromName("household")).fetch(req)}};`,
     });
-  } finally {
-    await mf.dispose();
-  }
-});
-
-test("an unbound prototype profile needs confirmation by its original UUID", async () => {
-  const mf = pairedTest(testVapid());
+    try {
+      return await (
+        await mf.dispatchFetch(api, { method: seed ? "POST" : "GET" })
+      ).json();
+    } finally {
+      await mf.dispose();
+    }
+  };
+  const before = await inspect(true);
+  const mf = localRuntime({ identity: members[0], persist });
   try {
-    const owner = await enroll(mf, 0, "a");
-    const a = client(mf, "a");
-    const change = {
-      owner,
-      kind: "add",
-      id: crypto.randomUUID(),
-      name: "とうふ",
-      due: null,
-      issued: Date.now(),
-    };
-    await a(api, change);
-    const target = [
-      "shared-shopping-list",
-      "ShoppingList",
-      { name: "household" },
-    ];
-    const db = await mf.unsafeGetDurableObjectStorage(...target);
-    await db.exec("DROP INDEX profile_binding");
-    await db.exec("ALTER TABLE profiles DROP COLUMN binding");
-    await mf.unsafeEvictDurableObject(...target);
-    const setup = await a(api, null, 428);
-    assert.equal(setup.viewer, null);
-    await client(mf, "recycled")(profile, null, 403);
-    await a(profile, { owner, name: "しろ", revision: setup.revision });
-    await enroll(mf, 1, "b");
-    const rows = (await a(api, change)).items;
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0].author, "しろ");
+    const response = await mf.dispatchFetch(api);
+    assert.equal(response.status, 503);
+    assert.equal(await response.text(), "");
   } finally {
     await mf.dispose();
   }
-});
-
-test("alarm discards pending deliveries after a household mismatch", async () => {
-  const mf = pairedTest(testVapid());
-  try {
-    const { a: owner } = await enrollPair(mf);
-    const a = client(mf, "a");
-    const endpoint = `https://web.push.apple.com/${crypto.randomUUID()}`;
-    const device = {
-      owner,
-      action: "enable",
-      subscription: { endpoint, keys: receiver().keys, expirationTime: null },
-    };
-    await a(`${origin}/api/push`, device);
-    const db = await mf.unsafeGetDurableObjectStorage(
-      "shared-shopping-list",
-      "ShoppingList",
-      { name: "household" },
-    );
-    const due = Date.now() + 1500;
-    await db.exec(
-      "INSERT INTO deliveries VALUES(?,?,?,?,?,?)",
-      crypto.randomUUID(),
-      endpoint,
-      "add",
-      due + 60000,
-      0,
-      due,
-    );
-    await a(`${origin}/api/push`, { ...device, action: "status" });
-    await db.exec("UPDATE profiles SET binding='different' WHERE slot=2");
-    await a(api, null, 403);
-    await delay(Math.max(1, due - Date.now()));
-    for (
-      let i = 0;
-      i < 50 && (await db.exec("SELECT 1 FROM deliveries")).length;
-      i++
-    )
-      await delay(100);
-    assert.deepEqual(await db.exec("SELECT 1 FROM deliveries"), []);
-    assert.deepEqual(
-      await db.exec("SELECT 1 FROM sqlite_master WHERE name='sent'"),
-      [],
-    );
-  } finally {
-    await mf.dispose();
-  }
+  assert.deepEqual(await inspect(false), before);
 });

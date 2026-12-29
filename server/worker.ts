@@ -1,147 +1,13 @@
-import { DurableObject } from "cloudflare:workers";
 import { assets } from "../.worker/assets";
-import {
-  type Change,
-  type ProfileChange,
-  purchaseRetention,
-  valid,
-} from "../src/model.ts";
-import { Store } from "./list.ts";
-import { conflicts, grants, identify, profileChange } from "./profiles.ts";
-import {
-  PushQueue,
-  type Registration,
-  type Transport,
-  validate,
-} from "./push.ts";
-import { type PushConfig, sender } from "./transport.ts";
+import { type Change, valid } from "../src/model.ts";
+import { identify } from "./identity.ts";
+import type { ListEnv, ListRequest } from "./shopping-list.ts";
+import { type Registration, validate } from "./subscription.ts";
 
-export class ShoppingList extends DurableObject<Env> {
-  #sender: Transport | undefined;
-  protected get transport(): Transport | undefined {
-    return this.#sender;
-  }
-  #push: PushQueue;
-  #store: Store;
-  #grants: string[] | undefined;
-  constructor(state: DurableObjectState, env: Env) {
-    super(state, env);
-    this.#sender = sender(env);
-    this.#grants = grants(env.ACCESS_AUD, env.ACCESS_ALLOWED_EMAILS_JSON);
-    this.#push = state.storage.transactionSync(
-      () => new PushQueue(state.storage.sql),
-    );
-    this.#store = state.storage.transactionSync(() => {
-      const sql = state.storage.sql;
-      const store = new Store(sql);
-      // Old endpoint owners were email hashes. Don't deliver queued messages or
-      // transfer ownership on a name match. Old bindings expire normally.
-      sql.exec(
-        "DELETE FROM deliveries WHERE endpoint IN (SELECT endpoint FROM devices WHERE account NOT IN (SELECT account FROM profiles WHERE binding IS NOT NULL))",
-      );
-      return store;
-    });
-  }
-  async #schedule() {
-    const next = this.#store.next();
-    const target = Math.min(
-      next === null ? Infinity : next + purchaseRetention,
-      this.#push.next() ?? Infinity,
-    );
-    if (!Number.isFinite(target)) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(target);
-  }
-  #currentPair(members = this.#store.profiles.members()) {
-    const current = this.#grants;
-    return (
-      current &&
-      members.every((m) => m.binding === null || current.includes(m.binding))
-    );
-  }
-  async alarm() {
-    const now = Date.now();
-    this.#store.clean(now);
-    this.#push.clean(now);
-    if (this.transport && this.#currentPair())
-      await this.#push.drain(this.transport, now);
-    else this.ctx.storage.sql.exec("DELETE FROM deliveries");
-    await this.#schedule();
-  }
-  async fetch(req: Request) {
-    const { change, registration, account, owner, binding, profile, update } =
-      (await req.json()) as {
-        change?: Change;
-        registration?: Registration;
-        account: string;
-        binding: string;
-        owner: string;
-        profile: boolean;
-        update?: ProfileChange;
-      };
-    const profiles = this.#store.profiles;
-    const members = profiles.members();
-    if (!this.#grants?.includes(binding) || !this.#currentPair(members))
-      return new Response(null, { status: 403 });
-    if (update)
-      return this.ctx.storage.transactionSync(() =>
-        profiles.save(account, binding, update),
-      );
-    const member = members.find((m) => m.account === account);
-    if (conflicts(members, account, binding))
-      return new Response(null, { status: 403 });
-    if (
-      (!member && members.length >= 2) ||
-      (!member?.binding && (registration || change))
-    )
-      return new Response(null, { status: 403 });
-    const info = {
-      owner,
-      viewer: member?.binding ? member.name : null,
-      revision: member?.revision ?? 0,
-    };
-    if (profile || !member?.binding)
-      return Response.json(info, { status: profile ? 200 : 428 });
-    const recipient = members.find(
-      (m) => m.binding && m.account !== account,
-    )?.account;
-    const now = Date.now();
-    if (registration) {
-      if (!this.transport) return new Response(null, { status: 503 });
-      const response = this.ctx.storage.transactionSync(() =>
-        this.#push.register(registration, account, now),
-      );
-      await this.#schedule();
-      return response;
-    }
-    if (change && !valid(change, now))
-      return new Response(null, { status: 400 });
-    const next = this.#store.next();
-    if (change || (next !== null && next + purchaseRetention <= now)) {
-      this.ctx.storage.transactionSync(() => {
-        this.#store.clean(now);
-        if (
-          change &&
-          this.#store.apply(change, account, now) &&
-          change.kind !== "undo" &&
-          recipient &&
-          this.transport
-        )
-          this.#push.enqueue(change.kind, recipient, now);
-      });
-      await this.#schedule();
-    }
-    return Response.json({
-      now,
-      ...info,
-      items: this.#store.read(now),
-      pushKey: this.transport?.publicKey,
-    });
-  }
-}
-interface Env extends PushConfig {
+export { ShoppingList } from "./shopping-list.ts";
+
+interface Env extends ListEnv {
   LIST: DurableObjectNamespace;
-  ACCESS_AUD: string;
-  ACCESS_ALLOWED_EMAILS_JSON?: string;
 }
 function secure(res: Response) {
   const headers = new Headers(res.headers);
@@ -181,9 +47,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
       },
     );
   const push = url.pathname === "/api/push";
-  const profile = url.pathname === "/api/profile";
-  let update: ProfileChange | undefined;
-  if (!profile && !push && url.pathname !== "/api/list")
+  if (!push && url.pathname !== "/api/list")
     return new Response(null, { status: 404 });
   if (req.headers.has("origin") && req.headers.get("origin") !== url.origin)
     return deny;
@@ -210,13 +74,14 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
       input.owner !== identity.owner
     )
       return deny;
-    if (profile) {
-      update = profileChange(input);
-      if (!update) return new Response(null, { status: 400 });
-    } else if (push) {
+    if (push) {
       registration = await validate(input, Date.now());
       if (!registration) return new Response(null, { status: 400 });
     } else {
+      // Old open tabs cannot supply an author. Ask them to reload rather
+      // than guessing a name from the last recorded purchase.
+      if ("kind" in input && input.kind === "add" && !("author" in input))
+        return deny;
       if (!valid(input, Date.now())) return new Response(null, { status: 400 });
       change = input;
     }
@@ -226,11 +91,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
     method: "POST",
     body: JSON.stringify({
       ...identity,
-      profile,
-      update,
       change,
       registration,
-    }),
+    } satisfies ListRequest),
   });
 }
 export default {

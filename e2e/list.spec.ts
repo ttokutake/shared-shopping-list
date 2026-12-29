@@ -1,48 +1,208 @@
 import { expect, test } from "@playwright/test";
 
-import { account } from "./accounts.ts";
+import { account, start } from "./accounts.ts";
 
 test("first visit requires a name, rename and account switching", async ({
   page,
-  request,
 }, info) => {
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/");
   const field = page.getByLabel("表示名（24文字まで）");
-  await expect(field).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("表示名の登録");
+  await expect(field).toBeFocused();
+  await expect(page.locator("#cancel")).toBeHidden();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.locator("#save")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(field).toBeFocused();
+  await field.fill("入力中");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  const refreshed = page.waitForResponse("**/api/list");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect((await refreshed).status()).toBe(200);
+  await expect(field).toHaveValue("入力中");
+  const resume = async (user: string) => {
+    const visibility = (hidden: boolean) =>
+      page.evaluate((value) => {
+        Object.defineProperty(document, "hidden", {
+          value,
+          configurable: true,
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, hidden);
+    await visibility(true);
+    await expect(dialog).toBeHidden();
+    await expect(field).toHaveValue("");
+    await page.setExtraHTTPHeaders({ "x-test-user": user });
+    const response = page.waitForResponse("**/api/list");
+    await visibility(false);
+    expect((await response).status()).toBe(200);
+    await expect(field).toBeFocused();
+  };
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path.startsWith("/api/")) calls.push(`${r.method()} ${path}`);
+  });
+  await resume("b");
+  await expect(field).toHaveValue("");
+  await field.fill("別の人");
+  await resume("a");
+  await expect(field).toHaveValue("");
   await expect(page.locator("#add")).toBeHidden();
   await page.screenshot({ path: info.outputPath("register.png") });
   await field.fill("あおい");
+  await resume("a");
+  await expect(field).toHaveValue("あおい");
+  const online = page.waitForResponse("**/api/list");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect((await online).status()).toBe(200);
+  await expect(field).toHaveValue("あおい");
   await page.getByRole("button", { name: "登録" }).click();
   const edit = page.getByRole("button", { name: "表示名を変更" });
   await expect(edit).toContainText("あおい");
-  await account(request, "b");
+  expect(calls).toEqual([...Array(4).fill("GET /api/list")]);
   await page.locator("#name").fill("牛乳");
   await page.getByRole("button", { name: "追加", exact: true }).click();
   await expect(page.locator("li")).toContainText("あおい");
   await edit.click();
-  await field.fill("はる");
+  await expect(dialog).toHaveAccessibleName("表示名の変更");
+  await page.locator("#name").evaluate((el) => el.focus());
+  await expect(field).toBeFocused();
+  await page.screenshot({ path: info.outputPath("rename-dialog.png") });
+  await field.fill("下書き");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(edit).toBeFocused();
+  await edit.click();
+  await expect(field).toHaveValue("あおい");
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#cancel")).toBeFocused();
+  await page.locator("#cancel").click();
+  await expect(edit).toBeFocused();
+  await edit.click();
+  await field.fill("test@example.invalid");
   await page.locator("#save").click();
-  await expect(page.getByRole("alert")).toHaveText("この表示名は使用中です");
+  await expect(page.getByRole("alert")).toHaveText("表示名を確認してください");
   await field.fill("冬空");
   await page.setViewportSize({ width: 320, height: 320 });
   await page.locator("#save").click();
-  await expect(page.locator("li")).toContainText("冬空");
+  await expect(page.locator("li")).toContainText("あおい");
   await page.reload();
   await expect(edit).toContainText("冬空");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: info.outputPath("renamed.png") });
   await page.locator("#name").fill("未送信の下書き");
+  await edit.click();
+  await field.fill("別の下書き");
   await page.setExtraHTTPHeaders({ "x-test-user": "b" });
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(dialog).toHaveAccessibleName("表示名の登録");
+  await expect(field).toHaveValue("");
+  await field.fill("はる");
+  await page.locator("#save").click();
   await expect(edit).toContainText("はる");
+  await expect(dialog).toBeHidden();
+  await expect(field).toHaveValue("");
   await expect(page.locator("#name")).toHaveValue("");
-  await expect(page.locator("li")).toContainText("冬空");
+  await expect(page.locator("li")).toContainText("あおい");
+  await page.setExtraHTTPHeaders({ "x-test-user": "a" });
+  await page.reload();
+  await expect(edit).toContainText("冬空");
+  await page.locator("#name").fill("チーズ");
+  await page.locator("#add button[type=submit]").click();
+  await expect(page.locator("li").last()).toContainText("冬空");
+  await expect(page.locator("li").first()).toContainText("あおい");
+  expect(calls.some((c) => c.includes("/api/profile"))).toBe(false);
+  const storage = await page.evaluate(() => JSON.stringify(localStorage));
+  expect(storage).not.toMatch(/牛乳|チーズ|example.invalid|00000000-0000|uid:/);
   page.on("dialog", (d) => d.accept());
+  await page.getByLabel("削除").last().click();
+  await expect(page.locator("li")).toHaveCount(1);
   await page.getByLabel("削除").click();
   await expect(page.locator("li")).toHaveCount(0);
-  await account(request, "a");
+});
+
+test("long names fit, sync across tabs and stay local to the browser", async ({
+  page,
+  browser,
+  baseURL,
+}, info) => {
+  await page.setExtraHTTPHeaders({ "x-test-user": "a" });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await start(page);
+  const edit = page.locator("#edit-name");
+  const field = page.locator("#display");
+  const name = "とても長い表示名".repeat(3);
+  await edit.click();
+  await field.fill(name);
+  await page.locator("#save").click();
+  await expect(edit).toHaveAccessibleDescription(name);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 640 });
+    const heading = await page.locator("h1").boundingBox();
+    const button = await edit.boundingBox();
+    if (!heading || !button) throw Error("Missing header");
+    expect(button.x).toBeGreaterThan(heading.x + heading.width);
+    expect(button.x + button.width).toBeLessThanOrEqual(width - 16);
+    expect(button.y).toBeLessThanOrEqual(heading.y);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(
+      await page
+        .locator("#viewer")
+        .evaluate(
+          (el) => el.clientWidth > 0 && el.clientWidth < el.scrollWidth,
+        ),
+    ).toBe(true);
+    await page.screenshot({ path: info.outputPath(`long-${width}.png`) });
+  }
+  await edit.click();
+  await expect(field).toHaveValue(name);
+  const second = await page.context().newPage();
+  await second.setExtraHTTPHeaders({ "x-test-user": "a" });
+  await second.goto("/");
+  await expect(second.locator("#viewer")).toHaveText(name);
+  await second.locator("#edit-name").click();
+  await second.locator("#display").fill("夏空");
+  await second.locator("#save").click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(edit).toContainText("夏空");
+  const other = await browser.newPage({
+    baseURL,
+    extraHTTPHeaders: { "x-test-user": "a" },
+  });
+  await other.goto("/");
+  await expect(other.locator("#display")).toBeVisible();
+  await expect(other.locator("#display")).toHaveValue("");
+  await other.close();
+  await second.close();
+  await page.reload();
+  await expect(edit).toContainText("夏空");
+});
+
+test("storage failures keep the local draft and never send names", async ({
+  page,
+}) => {
+  await page.setExtraHTTPHeaders({ "x-test-user": "a" });
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Denied", "SecurityError");
+    };
+  });
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") posts.push(r.url());
+  });
+  await page.goto("/");
+  await page.locator("#display").fill("あおい");
+  await page.locator("#save").click();
+  await expect(page.getByRole("alert")).toContainText("保存");
+  await expect(page.locator("#display")).toHaveValue("あおい");
+  await expect(page.locator("#add")).toBeHidden();
+  expect(posts).toEqual([]);
 });
 
 test("all routes reject missing, wrong audience and forged identity", async ({
@@ -78,10 +238,7 @@ test("all routes reject missing, wrong audience and forged identity", async ({
 test("two screens, lost response, purchase, undo and delete", async ({
   browser,
   baseURL,
-  request,
 }, info) => {
-  await account(request, "a");
-  await account(request, "b");
   test.setTimeout(60000);
   const open = async (user: string, width: number) => {
     const page = await browser.newPage({
@@ -92,7 +249,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
       locale: "ja-JP",
       extraHTTPHeaders: { "x-test-user": user },
     });
-    await page.goto("/");
+    await start(page, user);
     await expect(page.locator("#name")).toBeEnabled();
     return page;
   };
@@ -178,7 +335,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
   await b.close();
 });
 
-test("simultaneous changes, forged author and late retries", async ({
+test("simultaneous changes, forged owner and late retries", async ({
   request,
   baseURL,
 }) => {
@@ -198,13 +355,14 @@ test("simultaneous changes, forged author and late retries", async ({
   const { now } = await send("a");
   const make = (name: string, due: string) => ({
     kind: "add",
+    author: "あおい",
     id: crypto.randomUUID(),
     name,
     due,
     issued: now,
   });
   const first = make("みかん", "2099-01-02"),
-    second = make("卵", "2099-01-01");
+    second = { ...make("卵", "2099-01-01"), author: "はる" };
   for (const message of [null, 42, false, {}, [], "文".repeat(201)]) {
     const response = await request.post("/api/list", {
       headers: { "x-test-user": "a", origin: String(baseURL) },
@@ -217,11 +375,7 @@ test("simultaneous changes, forged author and late retries", async ({
     data: { ...first, owner: b },
   });
   expect(forged.status()).toBe(403);
-  await Promise.all([
-    send("a", { ...first, author: "偽名" }),
-    send("b", second),
-    send("b", second),
-  ]);
+  await Promise.all([send("a", first), send("b", second), send("b", second)]);
   expect((await send("a")).items).toMatchObject([
     { id: second.id, author: "はる" },
     { id: first.id, author: "あおい" },
@@ -256,10 +410,16 @@ test("screen follows server time, stops in background and rechecks Access", asyn
     await route.fulfill({
       json: {
         now,
-        viewer: "あおい",
         owner: "synthetic",
-        revision: 1,
         items: [
+          {
+            id: "overdue",
+            version: 0,
+            due: "2026-12-02",
+            author: "はる",
+            bought: null,
+            name: "パン",
+          },
           {
             id: "a",
             version: 1,
@@ -280,9 +440,13 @@ test("screen follows server time, stops in background and rechecks Access", asyn
       },
     });
   });
-  await page.goto("/");
+  await start(page);
   await expect(page.locator(".done li")).toHaveCount(1);
   await expect(page.getByText("明日まで")).toBeVisible();
+  await expect(page.locator('time[datetime="2026-12-02"]')).toHaveCSS(
+    "color",
+    "rgb(170, 67, 29)",
+  );
   await page.clock.fastForward(2200);
   await expect(page.locator(".done li")).toHaveCount(0);
   await expect(page.getByText("今日まで")).toBeVisible();
@@ -305,12 +469,10 @@ test("screen follows server time, stops in background and rechecks Access", asyn
 
 test("choose and clear a date, then add without a deadline", async ({
   page,
-  request,
 }, info) => {
-  await account(request, "a");
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.setViewportSize({ width: 320, height: 640 });
-  await page.goto("/");
+  await start(page);
   const picker = page.getByLabel("いつまでに");
   const clear = page.getByRole("button", { name: "期限をなしに戻す" });
   await expect(picker).toBeEnabled();
@@ -365,12 +527,13 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
     await send({
       kind: "add",
       ...item,
+      author: "あおい",
       due: null,
       issued: Date.now(),
     });
   }
   await send({ kind: "buy", id: items[items.length - 1].id, version: 0 });
-  await page.goto("/");
+  await start(page);
   await expect(page.locator("li")).toHaveCount(items.length);
   const pane = page.getByRole("main", { name: "買い物リスト" });
   const form = page.getByRole("form");
@@ -424,6 +587,9 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
     Object.defineProperty(viewport, "offsetTop", { value: 85 });
     viewport.dispatchEvent(new Event("scroll"));
   });
+  await page.locator("#attach").tap();
+  await expect(page.locator("#note")).toBeFocused();
+  await expect(page.locator("#note")).toBeInViewport({ ratio: 1 });
   await fits(85 + 340 - 34);
   expect(
     await name.evaluate((el) => el.getBoundingClientRect().top),
@@ -444,26 +610,24 @@ test("on resume, hide purchases at 168 hours and keep newer purchases", async ({
 }) => {
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   let now = Date.parse("2026-12-10T01:00:00Z");
-  const start = now;
+  const initial = now;
   await page.route("**/api/list", (route) =>
     route.fulfill({
       json: {
         now,
-        viewer: "あおい",
         owner: "synthetic",
-        revision: 1,
         items: [7, 2].map((days) => ({
           name: days === 7 ? "米" : "パン",
           id: String(days),
           version: 1,
-          bought: start - days * 86400000 + 60000,
+          bought: initial - days * 86400000 + 60000,
           author: "はる",
           due: null,
         })),
       },
     }),
   );
-  await page.goto("/");
+  await start(page);
   await expect(page.locator(".done li")).toHaveCount(2);
   const setHidden = (hidden: boolean) =>
     page.evaluate((value) => {
@@ -479,18 +643,32 @@ test("on resume, hide purchases at 168 hours and keep newer purchases", async ({
 
 test("optional message preserves plain text and fits narrow screens", async ({
   page,
-  request,
 }, info) => {
-  await account(request, "a");
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.setViewportSize({ width: 320, height: 640 });
-  await page.goto("/");
+  await start(page);
   await page.getByLabel("品名").fill("牛乳");
   await page.locator("#attach").click();
   const message = page.locator("#note");
   await expect(message).toHaveAttribute("maxlength", "200");
   const value = `特売なら2本\n<img src=x onerror=alert(1)>${"a".repeat(160)}`;
   await message.fill(value);
+  const attach = page.locator("#attach");
+  await attach.click();
+  await expect(message).toBeHidden();
+  await expect(attach).toHaveText("メッセージあり");
+  await attach.click();
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue(value);
+  const bottom = await page
+    .locator("#name")
+    .evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(
+    await attach.evaluate((el) => el.getBoundingClientRect().top),
+  ).toBeCloseTo(bottom, 0);
+  expect(
+    await message.evaluate((el) => el.getBoundingClientRect().top),
+  ).toBeCloseTo(bottom + 44, 0);
   await page.screenshot({ path: info.outputPath("note.png") });
   await page.setViewportSize({ width: 320, height: 280 });
   await expect(message).toBeFocused();

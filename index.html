@@ -35,20 +35,11 @@
           />
         </svg>
         <h1>共有買い物リスト</h1>
-      </header>
-      <div id="tools">
-        <button type="button" id="edit-name" aria-label="表示名を変更" hidden></button>
+        <button type="button" id="edit-name" aria-label="表示名を変更" aria-describedby="viewer" aria-haspopup="dialog" hidden>
+          <bdi id="viewer"></bdi><span>変更</span>
+        </button>
         <button type="button" id="push" aria-pressed="false" hidden>通知</button>
-      </div>
-      <form id="profile" aria-label="プロフィール" hidden>
-        <label for="display">表示名（24文字まで）</label>
-        <input id="display" maxlength="24" autocomplete="off" required pattern=".*\S.*" placeholder="例：あおい">
-        <div id="name-error" role="alert"></div>
-        <div class="actions">
-          <button id="cancel" type="button">キャンセル</button>
-          <button id="save" type="submit">保存</button>
-        </div>
-      </form>
+      </header>
       <div id="push-status" role="status"></div>
       <div id="message" role="status">読み込み中…</div>
       <section hidden>
@@ -63,10 +54,7 @@
     <form id="add" aria-label="品物を追加" hidden>
       <fieldset disabled>
         <div class="item-input">
-          <div class="name-row">
-            <label for="name">品名</label>
-            <button type="button" id="attach" aria-expanded="false" aria-controls="note-field">メッセージを添える</button>
-          </div>
+          <label for="name">品名</label>
           <input
             id="name"
             required
@@ -75,7 +63,11 @@
             placeholder="例：牛乳"
             autocomplete="off"
           >
-          <label id="note-field" hidden>メッセージ（任意・200文字まで）<textarea id="note" maxlength="200" rows="2" placeholder="例：特売なら2本" autocomplete="off"></textarea></label>
+        </div>
+        <div class="attachment">
+          <button type="button" id="attach" aria-expanded="false" aria-controls="note-field note">メッセージを添える</button>
+          <label id="note-field" for="note" hidden>メッセージ（任意・200文字まで）</label>
+          <textarea id="note" maxlength="200" rows="2" placeholder="例：特売なら2本" autocomplete="off" hidden></textarea>
         </div>
         <div class="deadline">
           <label for="due">いつまでに</label>
@@ -120,6 +112,18 @@
         </button>
       </fieldset>
     </form>
+    <dialog id="name-dialog" aria-labelledby="profile-title">
+      <form id="profile" aria-labelledby="profile-title">
+        <h2 id="profile-title">表示名の登録</h2>
+        <label for="display">表示名（24文字まで）</label>
+        <input id="display" aria-describedby="name-error" maxlength="24" autocomplete="off" required pattern=".*\S.*" placeholder="例：あおい">
+        <div id="name-error" role="alert"></div>
+        <div class="actions">
+          <button id="cancel" type="button">キャンセル</button>
+          <button id="save" type="submit">保存</button>
+        </div>
+      </form>
+    </dialog>
     <template>
       <li>
         <div>

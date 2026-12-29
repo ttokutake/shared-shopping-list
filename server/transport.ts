@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 import { createECDH } from "node:crypto";
 import { generateRequestDetails } from "web-push";
-import { allowed, type Transport } from "./push.ts";
+import type { Transport } from "./push.ts";
+import { allowed } from "./subscription.ts";
 
 export interface PushConfig {
   VAPID_PRIVATE_KEY?: string;

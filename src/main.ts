@@ -2,8 +2,7 @@ import {
   type Change,
   day,
   type Item,
-  type Profile,
-  type ProfileChange,
+  normalizeName,
   purchaseRetention,
   type Snapshot,
   today,
@@ -44,7 +43,7 @@ const noteField = required(
 );
 const attach = required(document.querySelector<HTMLButtonElement>("#attach"));
 function expandNote(open: boolean) {
-  noteField.hidden = !open;
+  note.hidden = noteField.hidden = !open;
   attach.setAttribute("aria-expanded", String(open));
   attach.textContent = open
     ? "閉じる"
@@ -90,7 +89,12 @@ const message = required(document.querySelector<HTMLElement>("#message"));
 const sections = document.querySelectorAll("section");
 const template = required(document.querySelector("template"));
 let data: Snapshot | undefined;
-let pending: Change | (ProfileChange & { kind: "profile" }) | undefined;
+let pending: Change | undefined;
+const nameDialog = required(
+  document.querySelector<HTMLDialogElement>("#name-dialog"),
+);
+const profileTitle = required(document.querySelector("#profile-title"));
+const viewer = required(document.querySelector("#viewer"));
 const editor = required(document.querySelector<HTMLFormElement>("#profile"));
 const displayName = required(
   document.querySelector<HTMLInputElement>("#display"),
@@ -101,49 +105,99 @@ const editName = required(
 const cancel = required(document.querySelector<HTMLButtonElement>("#cancel"));
 const save = required(document.querySelector<HTMLButtonElement>("#save"));
 const nameError = required(document.querySelector("#name-error"));
-let editing: Profile | undefined;
+let author: string | undefined;
+let registrationDraft: { owner: string; name: string } | undefined;
+const nameKey = (id: string) => `shopping.name.${id}`;
 function closeEditor() {
-  editing = undefined;
-  for (const section of sections) section.inert = false;
-  editor.hidden = true;
-  editName.hidden = !data;
-  form.hidden = !data;
+  nameDialog.close();
+  if (data && author) editName.focus({ preventScroll: true });
   displayName.value = "";
   nameError.textContent = "";
 }
-function edit(profile: Profile) {
-  editing = profile;
-  for (const section of sections) section.inert = true;
-  editor.hidden = false;
-  form.hidden = true;
-  editName.hidden = true;
-  displayName.disabled = false;
-  displayName.value = profile.viewer ?? "";
-  save.textContent = profile.viewer ? "保存" : "登録";
-  save.disabled = false;
-  cancel.hidden = !profile.viewer;
-  cancel.disabled = false;
-  nameError.textContent = "";
+function edit() {
+  if (!data || pending || nameDialog.open) return;
+  profileTitle.textContent = author ? "表示名の変更" : "表示名の登録";
+  displayName.value =
+    author ??
+    (registrationDraft?.owner === data.owner ? registrationDraft.name : "");
+  registrationDraft = undefined;
+  save.textContent = author ? "保存" : "登録";
+  cancel.hidden = !author;
+  nameDialog.showModal();
   displayName.focus();
 }
-editName.onclick = () => {
-  if (data && !pending) edit(data);
+editName.onclick = edit;
+function cancelEdit() {
+  if (author) closeEditor();
+}
+cancel.onclick = cancelEdit;
+nameDialog.oncancel = (e) => {
+  e.preventDefault();
+  cancelEdit();
 };
-cancel.onclick = () => {
+// showModal makes the background inert. Keep Tab inside the form even
+// when the browser normally skips buttons during keyboard navigation.
+nameDialog.onkeydown = (e) => {
+  if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  const controls = [displayName, cancel, save].filter(
+    (el) => !el.hidden && !el.disabled,
+  );
+  const index = controls.findIndex((el) => el.matches(":focus"));
+  controls[
+    (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length
+  ].focus();
+};
+function showList() {
+  if (!data || !author) return;
+  form.hidden = editName.hidden = false;
+  viewer.textContent = author;
+  void configurePush(data.owner, data.pushKey);
+  draw();
+}
+function loadName() {
+  if (!data) return;
+  try {
+    author = normalizeName(localStorage.getItem(nameKey(data.owner)));
+  } catch {
+    author = undefined;
+  }
+  if (!author) {
+    viewer.textContent = "";
+    editName.hidden = form.hidden = true;
+    edit();
+    return;
+  }
+  registrationDraft = undefined;
+  showList();
+}
+window.addEventListener("storage", (event) => {
+  if (!data || (event.key !== null && event.key !== nameKey(data.owner)))
+    return;
+  // Another tab saved or cleared this browser's name. Never reissue a mutation.
   closeEditor();
-  editName.focus();
-};
+  if (pending) return;
+  loadName();
+});
 editor.onsubmit = (e) => {
   e.preventDefault();
-  if (!editing || pending) return;
-  owner = editing.owner;
-  pending = {
-    kind: "profile",
-    name: displayName.value,
-    revision: editing.revision,
-  };
-  displayName.disabled = save.disabled = cancel.disabled = true;
-  void sync();
+  if (!data || !nameDialog.open || pending) return;
+  const name = normalizeName(displayName.value);
+  if (!name) {
+    nameError.textContent = "表示名を確認してください";
+    displayName.focus();
+    return;
+  }
+  try {
+    localStorage.setItem(nameKey(data.owner), name);
+  } catch {
+    nameError.textContent =
+      "このブラウザでサイトデータの保存を許可してください";
+    return;
+  }
+  author = name;
+  showList();
+  closeEditor();
 };
 let owner: string | undefined;
 let baseline = 0;
@@ -201,8 +255,10 @@ function clear() {
   clearTimeout(expiration);
   fields.disabled = true;
   data = undefined;
+  author = undefined;
   closeEditor();
-  editName.textContent = "";
+  viewer.textContent = "";
+  editName.hidden = form.hidden = true;
   for (const section of sections) {
     section.hidden = true;
     required(section.querySelector("ul")).replaceChildren();
@@ -210,7 +266,7 @@ function clear() {
   message.replaceChildren();
 }
 function draw() {
-  if (!data) return;
+  if (!data || !author) return;
   clearTimeout(expiration);
   const time = now();
   const items = visible(data.items, time);
@@ -234,7 +290,7 @@ function draw() {
   expiration = window.setTimeout(draw, Math.ceil(expiry - time));
 }
 function submit(change: Change) {
-  if (!data || pending || editing) return;
+  if (!data || !author || pending || nameDialog.open) return;
   pending = change;
   owner = data.owner;
   fields.disabled = true;
@@ -244,12 +300,14 @@ function submit(change: Change) {
 }
 form.onsubmit = (e) => {
   e.preventDefault();
+  if (!author) return;
   if (!title.value.trim()) {
     title.focus();
     return;
   }
   submit({
     kind: "add",
+    author,
     name: title.value.trim(),
     message: note.value.trim(),
     due: due.value || null,
@@ -269,8 +327,7 @@ async function sync() {
   let login = false;
   try {
     const change = pending;
-    const profile = change?.kind === "profile";
-    const res = await fetch(profile ? "/api/profile" : "/api/list", {
+    const res = await fetch("/api/list", {
       cache: "no-store",
       redirect: "manual",
       signal: controller.signal,
@@ -278,11 +335,7 @@ async function sync() {
         ? {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify(
-              profile
-                ? { name: change.name, revision: change.revision, owner }
-                : { ...change, owner },
-            ),
+            body: JSON.stringify({ ...change, owner }),
           }
         : {}),
     });
@@ -294,38 +347,12 @@ async function sync() {
       pending = undefined;
       owner = undefined;
     }
-    if (profile && !login && (res.ok || [400, 409, 412].includes(res.status))) {
-      pending = undefined;
-      if (editing && [400, 409].includes(res.status)) {
-        displayName.disabled = save.disabled = cancel.disabled = false;
-        nameError.textContent =
-          res.status === 409
-            ? "この表示名は使用中です"
-            : "表示名を確認してください";
-        displayName.focus();
-        if (data) poll = window.setTimeout(sync, 10000);
-        return;
-      }
-      closeEditor();
-      await sync();
-      if (res.status === 412 && data)
-        message.textContent = "別の端末で表示名が変更されました";
-      return;
-    }
-    if (res.status === 428 && !change) {
-      const first: Profile = await res.json();
-      if (active !== controller) return;
-      if (owner !== first.owner) form.reset();
-      owner = first.owner;
-      clear();
-      edit(first);
-      return;
-    }
     if (res.status === 400) pending = undefined;
     if (!res.ok) throw Error();
     const result: Snapshot = await res.json();
     if (active !== controller) return;
     if (owner && owner !== result.owner) {
+      registrationDraft = undefined;
       clear();
       form.reset();
     }
@@ -335,20 +362,17 @@ async function sync() {
     }
     pending = undefined;
     const changed =
-      !data ||
-      JSON.stringify(data.items) !== JSON.stringify(result.items) ||
-      data.viewer !== result.viewer;
+      !data || JSON.stringify(data.items) !== JSON.stringify(result.items);
+    const first = !data;
     data = result;
-    if (editing && !editing.viewer) closeEditor();
-    form.hidden = editName.hidden = Boolean(editing);
-    editName.textContent = `${result.viewer}　変更`;
-    void configurePush(result.owner, result.pushKey);
     baseline = result.now - performance.now();
-    if (changed || change) draw();
+    if (first || change) loadName();
+    else if (changed) draw();
     interval = change || changed ? 10000 : Math.min(60000, interval * 2);
     poll = window.setTimeout(sync, refreshRequested ? 0 : interval);
   } catch {
     if (active !== controller) return;
+    registrationDraft = undefined;
     clear();
     // Keep the draft, but make room for retry when the keyboard is open.
     if (!login) expandNote(false);
@@ -377,6 +401,9 @@ function hide() {
   clearTimeout(poll);
   active?.abort();
   active = undefined;
+  if (data && nameDialog.open && !author) {
+    registrationDraft = { owner: data.owner, name: displayName.value };
+  }
   clear();
 }
 document.addEventListener("visibilitychange", () =>
