@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { localRuntime } from "./runtime.mjs";
+import { localRuntime, members } from "./runtime.mjs";
 
 const {
   values: { port, host },
@@ -25,7 +25,7 @@ export default {
  const request=new Request(url,req)
  if(req.headers.get("origin")===origin) request.headers.set("origin",url.origin)
  const user=${test ? 'req.headers.get("x-test-user") || (url.pathname==="/sw.js" ? /^test-sw=([ab])$/.exec(req.headers.get("cookie"))?.[1] : null)' : '"a"'}
- const access=user?{aud:user==="expired"?"old":"local",async getIdentity(){return {email:user+"@example.invalid"}}}:undefined
+ const access=user?{aud:user==="expired"?"old":"local",async getIdentity(){return ${JSON.stringify(members)}[user==="a"?0:user==="b"?1:-1]}}:undefined
  const response=await worker.fetch(request,env,{access})
  // Playwright page headers do not propagate to service worker updates.
  if(${test} && response.ok && url.pathname==="/" && ["a","b"].includes(user))

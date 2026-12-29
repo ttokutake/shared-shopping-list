@@ -2,6 +2,8 @@ import {
   type Change,
   day,
   type Item,
+  type Profile,
+  type ProfileChange,
   purchaseRetention,
   type Snapshot,
   today,
@@ -33,7 +35,7 @@ function required<T extends Element>(value: T | null) {
   if (!value) throw Error("Missing element");
   return value;
 }
-const form = required(document.querySelector("form"));
+const form = required(document.querySelector<HTMLFormElement>("#add"));
 const fields = required(document.querySelector("fieldset"));
 const title = required(document.querySelector<HTMLInputElement>("#name"));
 const note = required(document.querySelector<HTMLTextAreaElement>("#note"));
@@ -88,7 +90,61 @@ const message = required(document.querySelector<HTMLElement>("#message"));
 const sections = document.querySelectorAll("section");
 const template = required(document.querySelector("template"));
 let data: Snapshot | undefined;
-let pending: Change | undefined;
+let pending: Change | (ProfileChange & { kind: "profile" }) | undefined;
+const editor = required(document.querySelector<HTMLFormElement>("#profile"));
+const displayName = required(
+  document.querySelector<HTMLInputElement>("#display"),
+);
+const editName = required(
+  document.querySelector<HTMLButtonElement>("#edit-name"),
+);
+const cancel = required(document.querySelector<HTMLButtonElement>("#cancel"));
+const save = required(document.querySelector<HTMLButtonElement>("#save"));
+const nameError = required(document.querySelector("#name-error"));
+let editing: Profile | undefined;
+function closeEditor() {
+  editing = undefined;
+  for (const section of sections) section.inert = false;
+  editor.hidden = true;
+  editName.hidden = !data;
+  form.hidden = !data;
+  displayName.value = "";
+  nameError.textContent = "";
+}
+function edit(profile: Profile) {
+  editing = profile;
+  for (const section of sections) section.inert = true;
+  editor.hidden = false;
+  form.hidden = true;
+  editName.hidden = true;
+  displayName.disabled = false;
+  displayName.value = profile.viewer ?? "";
+  save.textContent = profile.viewer ? "保存" : "登録";
+  save.disabled = false;
+  cancel.hidden = !profile.viewer;
+  cancel.disabled = false;
+  nameError.textContent = "";
+  displayName.focus();
+}
+editName.onclick = () => {
+  if (data && !pending) edit(data);
+};
+cancel.onclick = () => {
+  closeEditor();
+  editName.focus();
+};
+editor.onsubmit = (e) => {
+  e.preventDefault();
+  if (!editing || pending) return;
+  owner = editing.owner;
+  pending = {
+    kind: "profile",
+    name: displayName.value,
+    revision: editing.revision,
+  };
+  displayName.disabled = save.disabled = cancel.disabled = true;
+  void sync();
+};
 let owner: string | undefined;
 let baseline = 0;
 let poll = 0;
@@ -145,6 +201,8 @@ function clear() {
   clearTimeout(expiration);
   fields.disabled = true;
   data = undefined;
+  closeEditor();
+  editName.textContent = "";
   for (const section of sections) {
     section.hidden = true;
     required(section.querySelector("ul")).replaceChildren();
@@ -176,9 +234,9 @@ function draw() {
   expiration = window.setTimeout(draw, Math.ceil(expiry - time));
 }
 function submit(change: Change) {
-  if (!data || pending) return;
+  if (!data || pending || editing) return;
   pending = change;
-  owner = data.viewer;
+  owner = data.owner;
   fields.disabled = true;
   for (const b of document.querySelectorAll<HTMLButtonElement>("li button"))
     b.disabled = true;
@@ -211,7 +269,8 @@ async function sync() {
   let login = false;
   try {
     const change = pending;
-    const res = await fetch("/api/list", {
+    const profile = change?.kind === "profile";
+    const res = await fetch(profile ? "/api/profile" : "/api/list", {
       cache: "no-store",
       redirect: "manual",
       signal: controller.signal,
@@ -219,7 +278,11 @@ async function sync() {
         ? {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ...change, owner }),
+            body: JSON.stringify(
+              profile
+                ? { name: change.name, revision: change.revision, owner }
+                : { ...change, owner },
+            ),
           }
         : {}),
     });
@@ -227,10 +290,46 @@ async function sync() {
       [0, 401, 403].includes(res.status) ||
       res.headers.get("content-type")?.includes("text/html") === true;
     if (active !== controller) return;
-    if (res.status === 400 || login) pending = undefined;
+    if (login) {
+      pending = undefined;
+      owner = undefined;
+    }
+    if (profile && !login && (res.ok || [400, 409, 412].includes(res.status))) {
+      pending = undefined;
+      if (editing && [400, 409].includes(res.status)) {
+        displayName.disabled = save.disabled = cancel.disabled = false;
+        nameError.textContent =
+          res.status === 409
+            ? "この表示名は使用中です"
+            : "表示名を確認してください";
+        displayName.focus();
+        if (data) poll = window.setTimeout(sync, 10000);
+        return;
+      }
+      closeEditor();
+      await sync();
+      if (res.status === 412 && data)
+        message.textContent = "別の端末で表示名が変更されました";
+      return;
+    }
+    if (res.status === 428 && !change) {
+      const first: Profile = await res.json();
+      if (active !== controller) return;
+      if (owner !== first.owner) form.reset();
+      owner = first.owner;
+      clear();
+      edit(first);
+      return;
+    }
+    if (res.status === 400) pending = undefined;
     if (!res.ok) throw Error();
     const result: Snapshot = await res.json();
     if (active !== controller) return;
+    if (owner && owner !== result.owner) {
+      clear();
+      form.reset();
+    }
+    owner = result.owner;
     if (change?.kind === "add") {
       form.reset();
     }
@@ -240,7 +339,10 @@ async function sync() {
       JSON.stringify(data.items) !== JSON.stringify(result.items) ||
       data.viewer !== result.viewer;
     data = result;
-    void configurePush(result.viewer, result.pushKey);
+    if (editing && !editing.viewer) closeEditor();
+    form.hidden = editName.hidden = Boolean(editing);
+    editName.textContent = `${result.viewer}　変更`;
+    void configurePush(result.owner, result.pushKey);
     baseline = result.now - performance.now();
     if (changed || change) draw();
     interval = change || changed ? 10000 : Math.min(60000, interval * 2);

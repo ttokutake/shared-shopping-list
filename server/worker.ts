@@ -1,7 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import { assets } from "../.worker/assets";
-import { type Change, purchaseRetention, valid } from "../src/model.ts";
+import {
+  type Change,
+  type ProfileChange,
+  purchaseRetention,
+  valid,
+} from "../src/model.ts";
 import { Store } from "./list.ts";
+import { conflicts, grants, identify, profileChange } from "./profiles.ts";
 import {
   PushQueue,
   type Registration,
@@ -17,15 +23,24 @@ export class ShoppingList extends DurableObject<Env> {
   }
   #push: PushQueue;
   #store: Store;
+  #grants: string[] | undefined;
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
     this.#sender = sender(env);
+    this.#grants = grants(env.ACCESS_AUD, env.ACCESS_ALLOWED_EMAILS_JSON);
     this.#push = state.storage.transactionSync(
       () => new PushQueue(state.storage.sql),
     );
-    this.#store = state.storage.transactionSync(
-      () => new Store(state.storage.sql),
-    );
+    this.#store = state.storage.transactionSync(() => {
+      const sql = state.storage.sql;
+      const store = new Store(sql);
+      // Old endpoint owners were email hashes. Don't deliver queued messages or
+      // transfer ownership on a name match. Old bindings expire normally.
+      sql.exec(
+        "DELETE FROM deliveries WHERE endpoint IN (SELECT endpoint FROM devices WHERE account NOT IN (SELECT account FROM profiles WHERE binding IS NOT NULL))",
+      );
+      return store;
+    });
   }
   async #schedule() {
     const next = this.#store.next();
@@ -36,23 +51,59 @@ export class ShoppingList extends DurableObject<Env> {
     if (!Number.isFinite(target)) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(target);
   }
+  #currentPair(members = this.#store.profiles.members()) {
+    const current = this.#grants;
+    return (
+      current &&
+      members.every((m) => m.binding === null || current.includes(m.binding))
+    );
+  }
   async alarm() {
     const now = Date.now();
     this.#store.clean(now);
     this.#push.clean(now);
-    if (this.transport) await this.#push.drain(this.transport, now);
+    if (this.transport && this.#currentPair())
+      await this.#push.drain(this.transport, now);
     else this.ctx.storage.sql.exec("DELETE FROM deliveries");
     await this.#schedule();
   }
   async fetch(req: Request) {
-    const { change, viewer, registration, account, recipient } =
+    const { change, registration, account, owner, binding, profile, update } =
       (await req.json()) as {
         change?: Change;
         registration?: Registration;
         account: string;
-        recipient: string;
-        viewer: string;
+        binding: string;
+        owner: string;
+        profile: boolean;
+        update?: ProfileChange;
       };
+    const profiles = this.#store.profiles;
+    const members = profiles.members();
+    if (!this.#grants?.includes(binding) || !this.#currentPair(members))
+      return new Response(null, { status: 403 });
+    if (update)
+      return this.ctx.storage.transactionSync(() =>
+        profiles.save(account, binding, update),
+      );
+    const member = members.find((m) => m.account === account);
+    if (conflicts(members, account, binding))
+      return new Response(null, { status: 403 });
+    if (
+      (!member && members.length >= 2) ||
+      (!member?.binding && (registration || change))
+    )
+      return new Response(null, { status: 403 });
+    const info = {
+      owner,
+      viewer: member?.binding ? member.name : null,
+      revision: member?.revision ?? 0,
+    };
+    if (profile || !member?.binding)
+      return Response.json(info, { status: profile ? 200 : 428 });
+    const recipient = members.find(
+      (m) => m.binding && m.account !== account,
+    )?.account;
     const now = Date.now();
     if (registration) {
       if (!this.transport) return new Response(null, { status: 503 });
@@ -70,8 +121,9 @@ export class ShoppingList extends DurableObject<Env> {
         this.#store.clean(now);
         if (
           change &&
-          this.#store.apply(change, viewer, now) &&
+          this.#store.apply(change, account, now) &&
           change.kind !== "undo" &&
+          recipient &&
           this.transport
         )
           this.#push.enqueue(change.kind, recipient, now);
@@ -80,7 +132,7 @@ export class ShoppingList extends DurableObject<Env> {
     }
     return Response.json({
       now,
-      viewer,
+      ...info,
       items: this.#store.read(now),
       pushKey: this.transport?.publicKey,
     });
@@ -88,8 +140,8 @@ export class ShoppingList extends DurableObject<Env> {
 }
 interface Env extends PushConfig {
   LIST: DurableObjectNamespace;
-  HOUSEHOLD: string;
   ACCESS_AUD: string;
+  ACCESS_ALLOWED_EMAILS_JSON?: string;
 }
 function secure(res: Response) {
   const headers = new Headers(res.headers);
@@ -102,40 +154,6 @@ function secure(res: Response) {
   headers.set("referrer-policy", "no-referrer");
   return new Response(res.body, { status: res.status, headers });
 }
-function identify(config: string, email?: string) {
-  const members: { email: string; name: string }[] = JSON.parse(config);
-  if (
-    !Array.isArray(members) ||
-    members.length !== 2 ||
-    !members.every(
-      (m) =>
-        typeof m.email === "string" &&
-        /^[^\s@]+@[^\s@]+$/.test(m.email) &&
-        typeof m.name === "string" &&
-        m.name.trim() &&
-        m.name.length <= 24,
-    ) ||
-    members[0].email.toLowerCase() === members[1].email.toLowerCase() ||
-    members[0].name.trim() === members[1].name.trim()
-  )
-    return;
-  const user = members.find(
-    (m) => m.email.toLowerCase() === email?.toLowerCase(),
-  );
-  if (user)
-    return {
-      viewer: user.name,
-      account: user.email,
-      recipient: (members[0] === user ? members[1] : members[0]).email,
-    };
-}
-async function accountId(email: string) {
-  const hash = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(email.toLowerCase()),
-  );
-  return btoa(String.fromCharCode(...new Uint8Array(hash)));
-}
 async function handle(req: Request, env: Env, ctx: ExecutionContext) {
   const url = new URL(req.url);
   const deny = new Response(null, { status: 403 });
@@ -147,11 +165,11 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
   )
     return deny;
   const identity = identify(
-    env.HOUSEHOLD,
-    (await ctx.access.getIdentity())?.email,
+    env.ACCESS_AUD,
+    env.ACCESS_ALLOWED_EMAILS_JSON,
+    await ctx.access.getIdentity(),
   );
   if (!identity) return deny;
-  const { viewer } = identity;
   const asset = assets.get(url.pathname);
   if (asset && req.method === "GET")
     return new Response(
@@ -163,8 +181,12 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
       },
     );
   const push = url.pathname === "/api/push";
-  if (!push && url.pathname !== "/api/list")
+  const profile = url.pathname === "/api/profile";
+  let update: ProfileChange | undefined;
+  if (!profile && !push && url.pathname !== "/api/list")
     return new Response(null, { status: 404 });
+  if (req.headers.has("origin") && req.headers.get("origin") !== url.origin)
+    return deny;
   let change: Change | undefined;
   let registration: Registration | undefined;
   if (req.method === "POST") {
@@ -185,10 +207,13 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
       !input ||
       typeof input !== "object" ||
       !("owner" in input) ||
-      input.owner !== viewer
+      input.owner !== identity.owner
     )
       return deny;
-    if (push) {
+    if (profile) {
+      update = profileChange(input);
+      if (!update) return new Response(null, { status: 400 });
+    } else if (push) {
       registration = await validate(input, Date.now());
       if (!registration) return new Response(null, { status: 400 });
     } else {
@@ -200,11 +225,11 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
   return list.fetch("https://internal/", {
     method: "POST",
     body: JSON.stringify({
-      viewer,
+      ...identity,
+      profile,
+      update,
       change,
       registration,
-      account: registration ? await accountId(identity.account) : undefined,
-      recipient: change ? await accountId(identity.recipient) : undefined,
     }),
   });
 }

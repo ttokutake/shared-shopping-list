@@ -25,8 +25,11 @@ function setup() {
       };
     },
   };
+  const store = new Store(sql as unknown as SqlStorage);
+  store.profiles.save("A", "a", { name: "A", revision: 0 });
+  store.profiles.save("B", "b", { name: "B", revision: 0 });
   return {
-    store: new Store(sql as unknown as SqlStorage),
+    store,
     db,
     sql: sql as unknown as SqlStorage,
   };

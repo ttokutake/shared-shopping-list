@@ -1,5 +1,6 @@
 import { createECDH, randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { account } from "./accounts.ts";
 
 test("explicit permission only, subscription toggle, refresh and denial", async ({
   page,
@@ -8,6 +9,8 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
   baseURL,
   browserName,
 }, info) => {
+  await account(request, "a");
+  const owner = await account(request, "b");
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.setViewportSize({ width: 320, height: 640 });
   const device = {
@@ -65,7 +68,7 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
     "data-requested",
     "yes",
   );
-  await expect(page.locator("form")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#add")).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath("off.png") });
   await toggle.click();
   await expect(toggle).toHaveText("通知 ON");
@@ -79,7 +82,7 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
   const change = async (data: object) => {
     const response = await request.post("/api/list", {
       headers: { "x-test-user": "b", origin: String(baseURL) },
-      data: { owner: "はる", id, ...data },
+      data: { owner, id, ...data },
     });
     expect(response.status()).toBe(200);
   };
