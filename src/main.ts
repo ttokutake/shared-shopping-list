@@ -102,7 +102,7 @@ function closeEditor() {
   nameError.textContent = "";
 }
 function edit() {
-  if (!data || pending || nameDialog.open) return;
+  if (!data || pending || nameDialog.open || deleteDialog.open) return;
   profileTitle.textContent = author ? "表示名の変更" : "表示名の登録";
   displayName.value =
     author ??
@@ -122,19 +122,52 @@ nameDialog.oncancel = (e) => {
   e.preventDefault();
   cancelEdit();
 };
-// showModal makes the background inert. Keep Tab inside the form even
-// when the browser normally skips buttons during keyboard navigation.
-nameDialog.onkeydown = (e) => {
-  if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+const deleteDialog = required(
+  document.querySelector<HTMLDialogElement>("#delete-dialog"),
+);
+const deleteItem = required(document.querySelector("#delete-item"));
+const keep = required(document.querySelector<HTMLButtonElement>("#keep"));
+const confirmDelete = required(
+  document.querySelector<HTMLButtonElement>("#confirm-delete"),
+);
+let removal:
+  | { id: string; version: number; trigger: HTMLButtonElement }
+  | undefined;
+
+function closeRemoval() {
+  const target = removal;
+  if (!target) return;
+  removal = undefined;
+  deleteDialog.close();
+  deleteItem.textContent = "";
+  if (target.trigger.isConnected) target.trigger.focus({ preventScroll: true });
+}
+keep.onclick = closeRemoval;
+deleteDialog.oncancel = (e) => {
   e.preventDefault();
-  const controls = [displayName, cancel, save].filter(
-    (el) => !el.hidden && !el.disabled,
-  );
-  const index = controls.findIndex((el) => el.matches(":focus"));
-  controls[
-    (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length
-  ].focus();
+  closeRemoval();
 };
+confirmDelete.onclick = () => {
+  if (!removal || !deleteDialog.open) return;
+  const { id, version } = removal;
+  closeRemoval();
+  submit({ kind: "delete", id, version });
+};
+
+// Keep Tab inside the modal even when the browser normally skips buttons.
+for (const dialog of [nameDialog, deleteDialog]) {
+  dialog.onkeydown = (e) => {
+    if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const controls = Array.from(
+      dialog.querySelectorAll<HTMLElement>("input:enabled, button:enabled"),
+    ).filter((el) => !el.hidden);
+    const index = controls.findIndex((el) => el.matches(":focus"));
+    controls[
+      (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length
+    ].focus();
+  };
+}
 function showList() {
   if (!data || !author) return;
   form.hidden = editName.hidden = false;
@@ -161,6 +194,7 @@ function loadName() {
 window.addEventListener("storage", (event) => {
   if (!data || (event.key !== null && event.key !== nameKey(data.owner)))
     return;
+  closeRemoval();
   // Another tab saved or cleared this browser's name. Never reissue a mutation.
   closeEditor();
   if (pending) return;
@@ -231,13 +265,23 @@ function row(item: Item) {
   toggle.textContent = item.bought === null ? "買ったよ" : "取り消す";
   toggle.onclick = () =>
     submit({ kind: item.bought === null ? "buy" : "undo", id, version });
-  required(li.querySelector<HTMLButtonElement>(".remove")).onclick = () => {
-    if (confirm(`「${item.name}」を削除しますか？`))
-      submit({ kind: "delete", id, version });
+  const remove = required(li.querySelector<HTMLButtonElement>(".remove"));
+  // A refresh replaces every row. Keep the confirmation only for the
+  // same unchanged item, even if another row has the same name.
+  if (removal?.id === id && removal.version === version)
+    removal.trigger = remove;
+  remove.onclick = () => {
+    if (!data || !author || pending || nameDialog.open || deleteDialog.open)
+      return;
+    removal = { id, version, trigger: remove };
+    deleteItem.textContent = item.name;
+    deleteDialog.showModal();
+    keep.focus();
   };
   return li;
 }
 function clear() {
+  closeRemoval();
   void configurePush();
   clearTimeout(expiration);
   fields.disabled = true;
@@ -268,6 +312,7 @@ function draw() {
     required(section.querySelector("span")).textContent = String(group.length);
     required(section.querySelector("ul")).replaceChildren(...group.map(row));
   });
+  if (removal && !removal.trigger.isConnected) closeRemoval();
   const midnight = Date.parse(current) + 15 * 3600000;
   const expiry = items.reduce(
     (t, i) =>
@@ -277,7 +322,8 @@ function draw() {
   expiration = window.setTimeout(draw, Math.ceil(expiry - time));
 }
 function submit(change: Change) {
-  if (!data || !author || pending || nameDialog.open) return;
+  if (!data || !author || pending || nameDialog.open || deleteDialog.open)
+    return;
   pending = change;
   owner = data.owner;
   fields.disabled = true;

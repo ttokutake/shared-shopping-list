@@ -383,7 +383,8 @@ time {
   margin: 4px 0;
 }
 
-#edit-name {
+.account {
+  display: flex;
   justify-self: end;
   max-width: 100%;
   min-width: 0;
@@ -391,11 +392,13 @@ time {
   align-items: center;
   padding: 0 0 0 5px;
   font-size: 14px;
-  background: transparent;
   color: var(--muted);
 }
-#edit-name:not([hidden]) {
-  display: flex;
+#edit-name {
+  flex: none;
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
 }
 #viewer {
   white-space: nowrap;
@@ -404,7 +407,7 @@ time {
   font-weight: 500;
 }
 #edit-name span {
-  flex: none;
+  display: block;
   min-width: 44px;
   background: #e1f3e9;
   color: var(--green);
@@ -435,10 +438,12 @@ dialog {
 dialog::backdrop {
   background: #10291f66;
 }
-#profile {
+#profile,
+#delete-dialog {
   padding: clamp(16px, 5vw, 24px);
 }
-#profile-title {
+#profile-title,
+#delete-title {
   font-size: 20px;
   color: var(--green);
   margin: 0 0 16px;
@@ -456,11 +461,26 @@ dialog::backdrop {
   margin-top: 18px;
   justify-content: end;
 }
-#cancel {
+#cancel,
+#keep {
   color: var(--green);
   background: transparent;
   padding: 0 12px;
 }
-#save {
+#save,
+#confirm-delete {
   padding: 0 24px;
+}
+#delete-title {
+  display: block;
+  font-size: 18px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#confirm-delete {
+  background: #ab3422;
+}
+.compact #delete-title {
+  font-size: 16px;
+  line-height: 1.35;
 }

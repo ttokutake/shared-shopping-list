@@ -35,9 +35,10 @@
           />
         </svg>
         <h1>共有買い物リスト</h1>
-        <button type="button" id="edit-name" aria-label="表示名を変更" aria-describedby="viewer" aria-haspopup="dialog" hidden>
-          <bdi id="viewer"></bdi><span>変更</span>
-        </button>
+        <div class="account">
+          <bdi id="viewer"></bdi>
+          <button type="button" id="edit-name" aria-label="表示名を変更" aria-describedby="viewer" aria-haspopup="dialog" hidden><span>変更</span></button>
+        </div>
         <button type="button" id="push" aria-pressed="false" hidden>通知</button>
       </header>
       <div id="push-status" role="status"></div>
@@ -119,13 +120,20 @@
         </div>
       </form>
     </dialog>
+    <dialog id="delete-dialog" aria-labelledby="delete-title">
+      <h2 id="delete-title">『<bdi id="delete-item"></bdi>』を削除しますか？</h2>
+      <div class="actions">
+        <button type="button" id="keep">キャンセル</button>
+        <button type="button" id="confirm-delete">削除</button>
+      </div>
+    </dialog>
     <template>
       <li>
         <div>
           <strong></strong><p class="note" hidden></p><small><time></time><span></span></small>
         </div>
         <button type="button" class="toggle"></button>
-        <button type="button" class="remove" aria-label="削除">
+        <button type="button" class="remove" aria-label="削除" aria-haspopup="dialog">
           <svg
             aria-hidden="true"
             viewBox="0 0 24 24"
