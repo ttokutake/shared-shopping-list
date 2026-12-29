@@ -10,6 +10,7 @@ import {
 } from "./model.ts";
 
 import { configurePush } from "./notifications.ts";
+import { enablePull } from "./pull.ts";
 
 // iOS can pan and shrink the visual viewport without resizing the layout viewport.
 const viewport = window.visualViewport;
@@ -43,7 +44,7 @@ const clearDate = required(
   document.querySelector<HTMLButtonElement>("#clear-date"),
 );
 function showDate() {
-  dateValue.textContent = due.value.replaceAll("-", "/") || "いつでも";
+  dateValue.textContent = due.value.replaceAll("-", "/") || "いつでもOK";
   clearDate.hidden = !due.value;
 }
 due.oninput = showDate;
@@ -203,7 +204,7 @@ function row(item: Item) {
   }
   const date = required(li.querySelector("time"));
   if (item.due === null) {
-    date.replaceWith("いつでも");
+    date.replaceWith("いつでもOK");
   } else {
     date.dateTime = item.due;
     const current = today(now());
@@ -293,9 +294,29 @@ form.onsubmit = (e) => {
   });
 };
 let refreshRequested = false;
+enablePull(
+  required(document.querySelector("main")),
+  required(document.querySelector<HTMLElement>("#pull")),
+  () =>
+    Boolean(
+      data &&
+        author &&
+        !active &&
+        !pending &&
+        !nameDialog.open &&
+        !document.querySelector("#push:disabled") &&
+        !form.contains(document.activeElement),
+    ),
+  () => Boolean(title.value || due.value),
+);
 async function sync() {
-  refreshRequested = false;
   clearTimeout(poll);
+  if (document.body.inert) {
+    // A cancelled navigation must not permanently stop background updates.
+    poll = window.setTimeout(sync, 10000);
+    return;
+  }
+  refreshRequested = false;
   active?.abort();
   if (document.hidden) return;
   const controller = new AbortController();
