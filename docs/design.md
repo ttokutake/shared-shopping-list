@@ -69,16 +69,16 @@ Worker は静的資産、一覧、更新、通知の全リクエストで、Acce
 
 ### 設定の受け渡し
 
-| 場所 | 用途 |
-| --- | --- |
-| リポジトリ変数 `CLOUDFLARE_ACCOUNT_ID` | 監査と配信の両方で同じアカウントを指定 |
-| `cloudflare-read` の `CLOUDFLARE_READ_TOKEN` | 自アプリと自 Worker の読み取り。保護された main のみ |
-| `cloudflare-production` の `CLOUDFLARE_DEPLOY_TOKEN` | 専用 Worker の配信。保護された main のみ |
-| リポジトリ Secret `ACCESS_ALLOWED_EMAILS_JSON` | 配信ステップだけで検証する許可メール2件の JSON 配列 |
+| 場所                                                 | 用途                                                 |
+| ---------------------------------------------------- | ---------------------------------------------------- |
+| リポジトリ変数 `CLOUDFLARE_ACCOUNT_ID`               | 監査と配信の両方で同じアカウントを指定               |
+| `cloudflare-read` の `CLOUDFLARE_READ_TOKEN`         | 自アプリと自 Worker の読み取り。保護された main のみ |
+| `cloudflare-production` の `CLOUDFLARE_DEPLOY_TOKEN` | 専用 Worker の配信。保護された main のみ             |
+| リポジトリ Secret `ACCESS_ALLOWED_EMAILS_JSON`       | 配信ステップだけで検証する許可メール2件の JSON 配列  |
 
 本番では監査済みの AUD の SHA-256 に `sha256:` を付けて Worker の `ACCESS_AUD` に設定する。署名検証済みの `ctx.access.aud` を同様にハッシュ化して比較する。既存の開発用の生の値は従来どおり完全一致で比較し、旧 DB の認可用ハッシュを維持する。配信開始後に形式を切り替えると利用者の照合値も変わるため、手動で上書きしない。
 
-[Wrangler の秘密値ファイル](https://developers.cloudflare.com/workers/configuration/secrets/#secrets-on-deployed-workers) は `ACCESS_AUD` と `ACCESS_ALLOWED_EMAILS_JSON` だけを一時ディレクトリ内に権限0600で作り、成否にかかわらず削除する。標準出力・標準エラーと Wrangler のログ保存を止める。既存の任意の VAPID Secret は更新対象に含めない。通知を使わなければ VAPID 設定は不要。
+[Wrangler の秘密値ファイル](https://developers.cloudflare.com/workers/configuration/secrets/#secrets-on-deployed-workers) は `ACCESS_AUD` と `ACCESS_ALLOWED_EMAILS_JSON` だけを一時ディレクトリ内に権限0600で作り、成否にかかわらず削除する。Wrangler の出力は転送せず、ログ保存も止める。成功時だけ形式を検証したバージョンIDと LIST の紐付け確認結果を表示する。既存の任意の VAPID Secret は更新対象に含めない。通知を使わなければ VAPID 設定は不要。
 
 ## テストの境界
 

@@ -89,7 +89,8 @@ export function publish(env, execute = spawnSync) {
       ],
       {
         cwd: dir,
-        stdio: "ignore",
+        stdio: ["ignore", "pipe", "ignore"],
+        encoding: "utf8",
         timeout: 180000,
         env: {
           PATH: env.PATH,
@@ -104,6 +105,16 @@ export function publish(env, execute = spawnSync) {
       },
     );
     checked(!result.error && result.status === 0);
+    // Never forward raw CLI output. Only accept the fixed successful receipt.
+    const version = result.stdout.match(
+      /^Current Version ID: ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})[ \t]*$/m,
+    )?.[1];
+    return {
+      version: version && !token.includes(version) ? version : "unconfirmed",
+      list: /^env\.LIST \(ShoppingList\)[ \t]+Durable Object[ \t]*$/m.test(
+        result.stdout,
+      ),
+    };
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -111,7 +122,13 @@ export function publish(env, execute = spawnSync) {
 
 if (import.meta.main) {
   try {
-    publish(process.env);
+    const receipt = publish(process.env);
+    console.log(`Current Version ID: ${receipt.version}`);
+    console.log(
+      receipt.list
+        ? "LIST (ShoppingList) binding confirmed"
+        : "LIST binding unconfirmed",
+    );
   } catch {
     console.error(
       "PUBLISH_STOPPED: check the target and current deployment before taking further action",

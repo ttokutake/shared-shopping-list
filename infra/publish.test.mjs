@@ -95,14 +95,14 @@ test("publish only the tested pair once per protected push, isolate and clean bo
     assert.throws(() => publish({ ...env, ...change }, () => calls++));
   }
   assert.equal(calls, 0);
-  for (const outcome of ["success", "nonzero", "exception"]) {
+  for (const outcome of ["success", "unexpected", "nonzero", "exception"]) {
     let secret;
     const invoke = () =>
       publish(env, (cmd, args, opts) => {
         calls++;
         assert.equal(cmd, join(temp, "cli/node_modules/.bin/wrangler"));
         assert.equal(opts.cwd, dir);
-        assert.equal(opts.stdio, "ignore");
+        assert.deepEqual(opts.stdio, ["ignore", "pipe", "ignore"]);
         assert.equal(opts.env.WRANGLER_WRITE_LOGS, "false");
         assert.equal(opts.env.ACCESS_ALLOWED_EMAILS_JSON, undefined);
         assert.equal(opts.env.CLOUDFLARE_API_TOKEN, env.CLOUDFLARE_API_TOKEN);
@@ -126,17 +126,29 @@ test("publish only the tested pair once per protected push, isolate and clean bo
             '["a@example.invalid","b@example.invalid"]',
         });
         if (outcome === "exception") throw Error("mock");
-        return { status: outcome === "success" ? 0 : 1 };
+        return {
+          status: outcome === "nonzero" ? 1 : 0,
+          stdout:
+            outcome === "unexpected"
+              ? `Current Version ID: ${env.CLOUDFLARE_API_TOKEN}\nenv.LIST (Other)    Durable Object`
+              : `${env.ACCESS_ALLOWED_EMAILS_JSON}\n${env.CLOUDFLARE_API_TOKEN}\nenv.LIST (ShoppingList)      Durable Object      \nCurrent Version ID: 12345678-1234-1234-1234-123456789abc\n`,
+        };
       });
-    if (outcome === "success") invoke();
+    if (outcome === "success")
+      assert.deepEqual(invoke(), {
+        version: "12345678-1234-1234-1234-123456789abc",
+        list: true,
+      });
+    else if (outcome === "unexpected")
+      assert.deepEqual(invoke(), { version: "unconfirmed", list: false });
     else assert.throws(invoke);
     assert.ok(secret && !existsSync(secret));
     assert.deepEqual(readdirSync(temp), ["release"]);
   }
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
   writeFileSync(file, "tampered");
   assert.throws(() => publish(env, () => calls++));
   writeFileSync(join(dir, ".env"), "");
   assert.throws(() => manifest(dir));
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
 });
