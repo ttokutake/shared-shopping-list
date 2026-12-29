@@ -160,7 +160,8 @@ export class PushQueue {
             const response = await transport.request(endpoint, {
               ...init,
               method: "POST",
-              redirect: "error",
+              // Workers supports manual without a compatibility flag. Never follow Location.
+              redirect: "manual",
               signal: AbortSignal.timeout(4000),
             });
             status = response.status;
