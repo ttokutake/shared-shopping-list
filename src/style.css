@@ -79,7 +79,7 @@ fieldset {
   grid-template-columns: 1fr 175px 46px;
   align-items: end;
   column-gap: 14px;
-  padding: 18px 20px 10px;
+  padding: 16px 20px;
   min-width: 0;
 }
 label {
@@ -88,14 +88,12 @@ label {
   min-width: 0;
 }
 input,
-textarea,
 button {
   font: inherit;
   border-radius: 10px;
   min-height: 46px;
 }
-input,
-textarea:not([hidden]) {
+input {
   display: block;
   width: 100%;
   min-width: 0;
@@ -217,10 +215,13 @@ time {
   padding: 0 18px;
 }
 @media (max-width: 610px) {
+  body {
+    gap: 8px;
+  }
   fieldset {
     grid-template-columns: minmax(0, 1fr) 46px;
     padding: 12px 15px;
-    column-gap: 9px;
+    gap: 8px 9px;
   }
   .item-input {
     grid-column: 1 / -1;
@@ -307,8 +308,13 @@ time {
   h2 {
     margin: 0 0 8px;
   }
-  fieldset {
+  fieldset,
+  li {
     padding-block: 8px;
+  }
+  .item-input input,
+  .date-field {
+    margin-top: 3px;
   }
 }
 #push {
@@ -338,70 +344,12 @@ time {
     grid-column: 4;
     grid-row: 1;
   }
-  .attachment {
-    margin-top: 4px;
-  }
-  .attachment:has(#note:not([hidden])) {
-    padding-bottom: 8px;
-  }
 }
 .item-input {
   min-width: 0;
 }
 .item-input label {
   display: block;
-}
-.attachment {
-  min-width: 0;
-  grid-column: 1 / -1;
-  grid-row: 2;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-#attach {
-  grid-column: 1 / -1;
-  grid-row: 1;
-  justify-self: start;
-  font-size: 13px;
-  background: transparent;
-  color: var(--green);
-  padding: 0 2px;
-  min-height: 44px;
-  min-width: 44px;
-}
-#attach::after {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin: 0 5px 3px 9px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-#attach[aria-expanded="true"] {
-  grid-column: 2;
-}
-#attach[aria-expanded="true"]::after {
-  margin-bottom: 0;
-  transform: rotate(225deg);
-}
-#note-field {
-  font-size: clamp(12px, 3.6vw, 13px);
-  grid-column: 1;
-  grid-row: 1;
-}
-#note {
-  grid-column: 1 / -1;
-  margin-top: 0;
-  resize: vertical;
-  line-height: 1.35;
-}
-@media (max-width: 610px) {
-  #note {
-    margin-bottom: 10px;
-  }
 }
 .note {
   font-size: 14px;
@@ -411,16 +359,6 @@ time {
   margin: 4px 0;
 }
 
-@container (height < 400px) {
-  #note {
-    height: 46px;
-    margin-bottom: 4px;
-  }
-  .item-input input,
-  .date-field {
-    margin-top: 3px;
-  }
-}
 #edit-name {
   justify-self: end;
   max-width: 100%;
