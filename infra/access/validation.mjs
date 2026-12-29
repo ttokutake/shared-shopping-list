@@ -5,78 +5,6 @@ export function checked(ok) {
   if (!ok) throw new Error("STOP");
 }
 const own = (obj, key) => Object.hasOwn(obj, key);
-const record = (v) => !!v && Object.getPrototypeOf(v) === Object.prototype;
-function documentedConnectionRules(rules) {
-  if (!record(rules) || Object.keys(rules).some((key) => key !== "rdp"))
-    return false;
-  if (!own(rules, "rdp")) return true;
-  const { rdp } = rules;
-  return (
-    record(rdp) &&
-    Object.entries(rdp).every(
-      ([key, formats]) =>
-        [
-          "allowed_clipboard_local_to_remote_formats",
-          "allowed_clipboard_remote_to_local_formats",
-        ].includes(key) &&
-        Array.isArray(formats) &&
-        formats.length <= 2 &&
-        new Set(formats).size === formats.length &&
-        Array.from(formats).every(
-          (format) => format === "text" || format === "file",
-        ),
-    )
-  );
-}
-
-const flags = [
-  "approval_required",
-  "isolation_required",
-  "purpose_justification_required",
-];
-const policyKeys = new Set([
-  "name",
-  "decision",
-  "include",
-  "exclude",
-  "require",
-  "session_duration",
-  "connection_rules",
-  "approval_groups",
-  "purpose_justification_prompt",
-  ...flags,
-  "id",
-  "uid",
-  "account_id",
-  "policy_resolution_account_id",
-  "app_count",
-  "reusable",
-  "created_at",
-  "updated_at",
-]);
-// Identity, membership, attachment and usage are checked against the live inventory.
-export function checkPolicyShape(policy, account) {
-  checked(
-    record(policy) &&
-      Object.keys(policy).every((key) => policyKeys.has(key)) &&
-      ["account_id", "policy_resolution_account_id"].every(
-        (k) => !own(policy, k) || policy[k] === account,
-      ) &&
-      (!own(policy, "uid") || policy.uid === policy.id) &&
-      (!own(policy, "approval_groups") || equal(policy.approval_groups, [])) &&
-      (!own(policy, "purpose_justification_prompt") ||
-        policy.purpose_justification_prompt === "") &&
-      (!own(policy, "connection_rules") ||
-        documentedConnectionRules(policy.connection_rules)) &&
-      ["created_at", "updated_at"].every(
-        (k) =>
-          !own(policy, k) ||
-          (typeof policy[k] === "string" &&
-            Number.isFinite(Date.parse(policy[k]))),
-      ),
-  );
-}
-
 // Accept only explicit, bounded lifetimes from either Access resource.
 export function seconds(value) {
   if (typeof value !== "string") return null;
@@ -188,7 +116,7 @@ function readTimestamp(value) {
   );
 }
 
-export function checkAppShape(app, link, policy, account) {
+export function checkAppShape(app, link, account) {
   checked(
     !own(app, "domain") &&
       (!own(app, "uid") || app.uid === app.id) &&
@@ -197,11 +125,6 @@ export function checkAppShape(app, link, policy, account) {
       (!own(link, "account_id") || link.account_id === account) &&
       ["created_at", "updated_at"].every(
         (key) => !own(link, key) || readTimestamp(link[key]),
-      ) &&
-      ["session_duration", "connection_rules"].every(
-        (key) =>
-          !own(link, key) ||
-          (own(policy, key) && equal(link[key], policy[key])),
       ),
   );
 }

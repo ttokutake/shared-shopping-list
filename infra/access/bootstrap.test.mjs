@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { inspect } from "./bootstrap.mjs";
 import { googleSelector } from "./google.mjs";
 import { run } from "./run.mjs";
 
@@ -9,9 +8,7 @@ const sha = "f".repeat(64);
 const account = "a".repeat(32);
 const token = "synthetic-only-account-token";
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const emails = ["owner@example.invalid", "partner@example.invalid"];
 const host = "shared-shopping-list.fixture.workers.dev";
-const sibling = "supermarket-flyers.fixture.workers.dev";
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 const env = {
   GITHUB_REPOSITORY: "ttokutake/shared-shopping-list",
@@ -28,15 +25,12 @@ const env = {
   TRUSTED_MAIN: sha,
   CLOUDFLARE_ACCOUNT_ID: account,
   CLOUDFLARE_READ_TOKEN: token,
-  ACCESS_ALLOWED_EMAILS_JSON: JSON.stringify(emails),
 };
 const root = `https://api.cloudflare.com/client/v4/accounts/${account}/`;
 const workerPath = "workers/workers/shared-shopping-list";
-const policyPath = `access/policies/${id(3)}`;
-const page = "?page=1&per_page=50";
-const appsPath = `access/apps${page}`;
-const usagePath = `${policyPath}/usage${page}`;
-
+const appsPath = "access/apps?page=1&per_page=50";
+const login = `https://fixture.cloudflareaccess.com/cdn-cgi/access/login/${host}`;
+const digest = (values) => hash(JSON.stringify(values));
 function fixture() {
   const worker = {
     name: "shared-shopping-list",
@@ -44,335 +38,324 @@ function fixture() {
     subdomain: {
       enabled: true,
       previews_enabled: false,
-      url: `https://${host}/`,
+      url: `https://${host}`,
     },
   };
-  const policy = {
-    name: "The Tokutakes",
-    id: id(3),
-    decision: "allow",
-    reusable: true,
-    app_count: 2,
-    include: emails.map((email) => ({ email: { email } })),
-    require: [{ login_method: { id: id(4) } }],
-    exclude: [],
-    session_duration: "730h",
-  };
-  const apps = [host, sibling].map((uri, i) => ({
-    id: id(i + 1),
-    name: i ? "Sample flyers" : "Sample shopping",
+  const app = {
+    id: id(1),
     type: "self_hosted",
-    aud: String(i + 1).repeat(64),
-    destinations: [
-      {
-        type: "worker",
-        worker_id: i ? "c".repeat(32) : worker.id,
-        ...(i ? { uri } : {}),
-      },
-    ],
+    name: "Synthetic shopping",
+    destinations: [{ type: "worker", worker_id: worker.id }],
     allowed_idps: [id(4)],
     auto_redirect_to_identity: true,
-    session_duration: i ? "168h" : "24h",
-    policies: [{ id: id(3), precedence: 1, app_count: 2 }],
-  }));
-  const details = structuredClone(apps);
-  const usage = {
-    apps: apps.map(({ id, name }) => ({ id, name })).reverse(),
-    cross_account: [],
+    session_duration: "24h",
+    policies: [{ id: id(3), precedence: 1 }],
   };
-  const info = {
-    page: 1,
-    per_page: 50,
-    count: 2,
-    total_count: 2,
-    total_pages: 1,
-  };
+  const detail = { ...structuredClone(app), aud: "d".repeat(64) };
   const trust = {
+    hostHash: hash(host),
     googleSelector: googleSelector(account, id(4)),
-    flyersHostHash: hash(sibling),
-    flyersAppHours: 168,
-    policyHours: 730,
     precedence: 1,
-    approvedPair: null,
-    flyersWorkerProof: null,
+    policyTag: digest(["access-policy-v1", account, id(3)]),
+    appPin: digest([
+      "shopping-app-v1",
+      account,
+      [host, app.name, app.id, worker.id, "24h"],
+      detail.aud,
+    ]),
   };
-  const calls = [];
+  const list = {
+    result: [app],
+    result_info: {
+      page: 1,
+      count: 1,
+      per_page: 50,
+      total_count: 1,
+      total_pages: 1,
+    },
+  };
   const table = new Map([
-    [workerPath, { result: worker }],
-    [appsPath, { result: apps, result_info: { ...info } }],
-    [policyPath, { result: policy }],
-    [usagePath, { result: usage, result_info: { ...info } }],
-    ...details.map((row) => [`access/apps/${row.id}`, { result: row }]),
+    [root + workerPath, { result: worker }],
+    [root + appsPath, list],
+    [`${root}access/apps/${app.id}`, { result: detail }],
+    [`https://${host}/`, () => Response.redirect(login)],
   ]);
+  return { app, detail, worker, list, trust, table };
+}
+const policyURL = `${root}access/policies/${id(3)}`;
+function initialFixture() {
+  const f = fixture();
+  f.trust.policyTag = null;
+  f.trust.appPin = null;
+  f.table.set(policyURL, {
+    result: { id: id(3), name: "The Tokutakes", account_id: account },
+  });
+  return f;
+}
+async function exercise(f, overrides = {}) {
+  const logs = [],
+    calls = [];
   const request = async (url, options) => {
     calls.push({ url, options });
-    const entry = table.get(url.slice(root.length));
-    if (!entry) throw Error(token);
-    if (typeof entry === "function") return entry();
-    return Response.json({ errors: [], messages: [], success: true, ...entry });
+    const item = f.table.get(url);
+    if (!item) throw Error(token);
+    return typeof item === "function"
+      ? item()
+      : Response.json({ success: true, errors: [], messages: [], ...item });
   };
-  return { worker, policy, apps, details, usage, trust, calls, request, table };
-}
-function checkCalls(f) {
-  for (const { url, options } of f.calls) {
-    assert.ok(url.startsWith(root) && f.table.has(url.slice(root.length)));
-    assert.equal(options.method, "GET");
-    assert.equal(options.redirect, "error");
-    assert.equal(options.headers.Authorization, `Bearer ${token}`);
-    assert.equal(options.body, undefined);
-    assert.ok(options.signal instanceof AbortSignal);
-  }
-}
-const baseline = fixture();
-const review = await inspect(env, baseline.request, baseline.trust);
-assert.equal(review.stage, "PAIR_REVIEW_REQUIRED");
-const pin = review.candidate;
-assert.match(pin, /^[0-9a-f]{64}$/);
-async function execute(f, overrides = {}, approvedPair = pin) {
-  const output = [];
   const code = await run(
     { ...env, ...overrides },
-    f.request,
-    (s) => output.push(s),
-    { ...f.trust, approvedPair },
+    request,
+    (s) => logs.push(s),
+    f.trust,
   );
-  const raw = output.join("\n");
+  const raw = logs.join("\n");
   assert.match(
     raw,
-    /^Access bootstrap: [A-Z_]+(?:\nShopping audience readable)?(?:\nReview fingerprint: [a-f0-9]{64})?$/,
+    /^Access bootstrap: [A-Z_]+(?:\nShopping audience readable|\nPolicy fingerprint: [a-f0-9]{64}\nApplication fingerprint: [a-f0-9]{64}\nApp session seconds: [0-9]+)?$/,
   );
+  if (logs[0] === "Access bootstrap: REVIEW_REQUIRED") {
+    const verified = fixture().trust;
+    assert.equal(logs[1], `Policy fingerprint: ${verified.policyTag}`);
+    assert.equal(logs[2], `Application fingerprint: ${verified.appPin}`);
+  } else assert.ok(!raw.includes("fingerprint:"));
   for (const value of [
     token,
-    ...emails,
     account,
+    host,
     id(1),
-    id(2),
     id(3),
     id(4),
-    host,
-    sibling,
-    "Sample",
-    ...baseline.apps.map((a) => a.aud),
+    "d".repeat(64),
+    "Synthetic",
+    "The Tokutakes",
+    "example.invalid",
   ])
     assert.ok(!raw.includes(value));
-  checkCalls(f);
-  return { code, stage: output[0].split(": ")[1] };
+  for (const { url, options } of calls) {
+    assert.equal(options.method, "GET");
+    assert.equal(options.body, undefined);
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.ok(f.table.has(url));
+    if (url.includes("policies")) {
+      assert.equal(url, policyURL);
+      assert.equal(f.trust.policyTag, null);
+      assert.equal(f.trust.appPin, null);
+    }
+    if (url.startsWith(root)) {
+      assert.equal(options.redirect, "error");
+      assert.equal(options.headers.Authorization, `Bearer ${token}`);
+    } else {
+      assert.equal(url, `https://${host}/`);
+      assert.equal(options.headers, undefined);
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.redirect, "manual");
+    }
+  }
+  return { code, stage: logs[0].split(": ")[1], n: calls.length };
 }
-test("first observation never self-approves, exact approved pins succeed through the entry point", async () => {
-  const f = fixture();
-  assert.equal((await execute(f, {}, null)).stage, "PAIR_REVIEW_REQUIRED");
-  assert.equal(f.calls.length, 6);
-  assert.deepEqual(await execute(fixture()), {
+test("one scoped app, list without AUD, three API reads and one anonymous login check", async () => {
+  assert.deepEqual(await exercise(fixture()), {
     code: 0,
-    stage: "PAIR_CONFIRMED",
+    stage: "OWN_BINDING_OK",
+    n: 4,
   });
-  assert.equal(
-    (
-      await execute(fixture(), {
-        ACCESS_ALLOWED_EMAILS_JSON: JSON.stringify(emails.toReversed()),
-      })
-    ).code,
-    0,
-  );
 });
-test("only the exact trusted main workflow and valid inputs can make a request", async () => {
+test("only unpinned discovery reads the exact policy, never grants approval or inspects rules", async () => {
+  for (const extra of [
+    {},
+    {
+      app_count: 9,
+      require: [],
+      include: [{ email: { email: "private@example.invalid" } }],
+      decision: "deny",
+    },
+  ]) {
+    const f = initialFixture();
+    Object.assign(f.table.get(policyURL).result, extra);
+    assert.deepEqual(await exercise(f), {
+      code: 1,
+      stage: "REVIEW_REQUIRED",
+      n: 5,
+    });
+  }
+  const pinned = fixture();
+  pinned.table.set(policyURL, () => {
+    throw Error(token);
+  });
+  assert.deepEqual(await exercise(pinned), {
+    code: 0,
+    stage: "OWN_BINDING_OK",
+    n: 4,
+  });
+});
+test("partial or malformed pins cannot re-enter discovery", async () => {
+  for (const field of ["appPin", "policyTag"])
+    for (const bad of [null, undefined, "", false, "not-hex"]) {
+      const f = fixture();
+      f.trust[field] = bad;
+      assert.deepEqual(await exercise(f), {
+        code: 1,
+        stage: "PIN_STATE",
+        n: 0,
+      });
+    }
+});
+test("wrong policy identity, denied scope or missing policy suppress the candidate", async () => {
   for (const change of [
-    { GITHUB_REPOSITORY: "fork/shared-shopping-list" },
-    { GITHUB_REF: "refs/pull/1/merge" },
+    { id: id(7) },
+    { uid: id(6) },
+    { name: "Other" },
+    { name: "The Tokutakes " },
+    { account_id: "b".repeat(32) },
+    { name: undefined },
+    { id: undefined },
+  ]) {
+    const f = initialFixture();
+    Object.assign(f.table.get(policyURL).result, change);
+    assert.deepEqual(await exercise(f), {
+      code: 1,
+      stage: "INITIAL_POLICY_IDENTITY",
+      n: 5,
+    });
+  }
+  for (const status of [401, 403, 404]) {
+    const f = initialFixture();
+    f.table.set(policyURL, () => new Response(token, { status }));
+    assert.equal(
+      (await exercise(f)).stage,
+      status === 404
+        ? "INITIAL_POLICY_READ_NOT_FOUND"
+        : "INITIAL_POLICY_READ_DENIED",
+    );
+  }
+});
+test("discovery never looks up a policy if detail or login does not confirm the app", async () => {
+  const f = initialFixture();
+  f.detail.policies[0].id = id(6);
+  assert.equal((await exercise(f)).n, 3);
+  const g = initialFixture();
+  g.table.set(`https://${host}/`, () => new Response("public"));
+  assert.deepEqual(await exercise(g), { code: 1, stage: "PUBLIC_LOGIN", n: 4 });
+});
+test("no cross-app or policy data required, projected rules and counts do not drive this check", async () => {
+  const f = fixture();
+  Object.assign(f.app.policies[0], {
+    app_count: 2,
+    include: [{ email: { email: "private@example.invalid" } }],
+    require: [],
+  });
+  assert.equal((await exercise(f)).code, 0);
+});
+test("trusted owner, protected SHA256 main, no replays or debug", async () => {
+  for (const change of [
+    { GITHUB_REPOSITORY: "other" },
+    { GITHUB_REF: "refs/heads/other" },
     { GITHUB_EVENT_NAME: "pull_request" },
-    { GITHUB_WORKFLOW_REF: "untrusted" },
     { GITHUB_ACTOR: "other" },
     { GITHUB_TRIGGERING_ACTOR: "other" },
+    { GITHUB_WORKFLOW_REF: "other" },
     { GITHUB_REF_PROTECTED: "false" },
     { GITHUB_RUN_ATTEMPT: "2" },
-    { GITHUB_WORKFLOW_SHA: "a".repeat(64) },
     { TRUSTED_MAIN: "a".repeat(64) },
+    { GITHUB_WORKFLOW_SHA: "a".repeat(64) },
     { RUNNER_DEBUG: "1" },
     { NODE_DEBUG: "http" },
     { NODE_OPTIONS: "--inspect" },
     { CLOUDFLARE_READ_TOKEN: "" },
     { CLOUDFLARE_ACCOUNT_ID: "x" },
-    { ACCESS_ALLOWED_EMAILS_JSON: "[]" },
-    { ACCESS_ALLOWED_EMAILS_JSON: "{" },
     {
-      ACCESS_ALLOWED_EMAILS_JSON: JSON.stringify([
-        emails[0],
-        emails[0].toUpperCase(),
-      ]),
+      GITHUB_SHA: sha.slice(0, 40),
+      TRUSTED_MAIN: sha.slice(0, 40),
+      GITHUB_WORKFLOW_SHA: sha.slice(0, 40),
     },
-    ...["0".repeat(40), sha.slice(1), sha.toUpperCase()].map((value) => ({
-      GITHUB_SHA: value,
-      TRUSTED_MAIN: value,
-      GITHUB_WORKFLOW_SHA: value,
-    })),
   ]) {
-    const f = fixture();
-    assert.equal((await execute(f, change)).code, 1);
-    assert.equal(f.calls.length, 0);
+    const result = await exercise(fixture(), change);
+    assert.equal(result.code, 1);
+    assert.equal(result.n, 0);
   }
 });
-test("a missing Flyers hostname requires independent metadata proof", async () => {
-  const f = fixture();
-  for (const rows of [f.apps, f.details]) delete rows[1].destinations[0].uri;
-  assert.equal((await execute(f)).stage, "FLYERS_HOST_UNPROVEN");
-  f.trust.flyersWorkerProof = hash(
-    JSON.stringify(["flyers-host-v1", account, sibling, "c".repeat(32)]),
-  );
-  assert.equal((await execute(f)).code, 0);
-  f.trust.flyersWorkerProof = hash("wrong");
-  assert.equal((await execute(f)).code, 1);
-});
-test("policy missing an app, extra or replaced usage, permission filtering and pagination gaps stop", async () => {
-  for (const mutate of [
-    (f) => (f.policy.app_count = 1),
-    (f) => (f.policy.app_count = 3),
-    (f) => delete f.policy.app_count,
-    (f) => f.usage.cross_account.push({ app_count: 1 }),
-    (f) => delete f.usage.cross_account,
-    (f) => (f.usage.apps[0].id = id(5)),
-    (f) => (f.usage.apps[0].name = "mismatch"),
-    (f) => (f.usage.apps[0] = f.usage.apps[1]),
-    (f) => f.usage.apps.pop(),
-    (f) => f.usage.apps.push({ id: id(5), name: "third" }),
-    (f) => f.apps.pop(),
-    (f) => f.apps.push({ ...f.apps[0], id: id(7) }),
-    (f) => (f.table.get(appsPath).result_info.total_count = 3),
-    (f) => (f.table.get(usagePath).result_info.total_pages = 2),
-    (f) => (f.table.get(usagePath).result_info.page = 2),
-    (f) => (f.table.get(usagePath).result_info.count = 0),
-    ...[appsPath, usagePath].map((path) => (f) => {
-      delete f.table.get(path).result_info;
-      f.table.set(path.replace("page=1", "page=2"), () => {
-        throw Error("missing second page");
-      });
-    }),
-  ]) {
-    const f = fixture();
-    mutate(f);
-    assert.equal((await execute(f)).code, 1);
-  }
-});
-test("without totals an empty second page is required for both lists", async () => {
-  const f = fixture();
-  for (const path of [appsPath, usagePath]) {
-    delete f.table.get(path).result_info;
-    f.table.set(path.replace("page=1", "page=2"), {
-      result: path === appsPath ? [] : { apps: [], cross_account: [] },
-    });
-  }
-  assert.equal((await execute(f)).code, 0);
-  assert.equal(f.calls.length, 8);
-});
-test("unknown policy fields, extra methods, alias, expiration and hidden rule changes stop", async () => {
+test("pin catches substitution even when list and detail agree", async () => {
   for (const change of [
-    { id: id(7) },
-    { name: "other" },
-    { decision: "bypass" },
-    { reusable: false },
-    { require: [] },
-    { require: [{ login_method: { id: id(9) } }] },
-    { exclude: [{}] },
-    { approval_required: true },
-    { unknown: true },
-    { session_duration: "729h" },
-    { session_duration: "0h" },
-    { include: [{ everyone: {} }] },
-    {
-      include: [
-        { email: { email: emails[0] } },
-        { email: { email: emails[0] } },
-      ],
-    },
-    {
-      include: [
-        { email: { email: emails[0] } },
-        { email: { email: "other@example.invalid" } },
-      ],
-    },
-    {
-      include: [
-        ...baseline.policy.include,
-        { email_domain: { domain: "example.invalid" } },
-      ],
-    },
+    (r) => (r.name = "Other"),
+    (r) => (r.session_duration = "1h"),
+    (r) => (r.policies[0].id = id(7)),
+    (r) => (r.allowed_idps = [id(9)]),
+    (r) => (r.aud = "e".repeat(64)),
+    (r) => (r.auto_redirect_to_identity = false),
+    (r) => (r.destinations[0].worker_id = "d".repeat(32)),
+    (r) => (r.policies[0].precedence = 2),
+    (r) => r.policies.push({ id: id(8) }),
+    (r) => (r.policies = []),
+    (r) => (r.policies[0].decision = "bypass"),
+    (r) => (r.policies[0].reusable = false),
   ]) {
     const f = fixture();
-    Object.assign(f.policy, change);
-    assert.equal((await execute(f)).code, 1);
+    for (const a of [f.app, f.detail]) change(a);
+    assert.equal((await exercise(f)).code, 1);
   }
 });
-test("reject changed names, IDs, hosts, durations and AUD even with matching list and detail", async () => {
-  for (const mutate of [
+test("list, detail, Worker, host, login scope and unknown settings stop independently", async () => {
+  for (const change of [
     (f) => (f.worker.name = "other"),
     (f) => (f.worker.subdomain.enabled = false),
     (f) => (f.worker.subdomain.previews_enabled = true),
-    (f) => (f.worker.subdomain.url = `https://${host}/other`),
-    (f) =>
-      (f.worker.subdomain.url =
-        "https://shared-shopping-list.other.workers.dev/"),
-    (f) => (f.worker.id = "d".repeat(32)),
-    (f) => (f.trust.googleSelector = hash("other")),
-    (f) => (f.details[0].aud = "e".repeat(64)),
-    (f) => delete f.details[0].aud,
-    (f) => (f.details[1].name = "unexpected"),
-    (f) => (f.details[1].policies[0].app_count = 1),
-    (f) => (f.details[0].policies[0].id = id(6)),
-    (f) => f.details[1].allowed_idps.push(id(9)),
-    (f) => (f.details[0].destinations[0].uri = "example.invalid"),
-    (f) => (f.details[0].options_preflight_bypass = true),
-    (f) => (f.details[1].allow_authenticate_via_warp = true),
-    (f) => (f.details[0].some_unknown_field = true),
-    (f) => f.details[0].policies.push({ id: id(9) }),
-    (f) => (f.details[1].session_duration = "1h"),
-    (f) => (f.details[0].auto_redirect_to_identity = false),
-    (f) => {
-      for (const rows of [f.apps, f.details])
-        rows[1].destinations[0].uri = "other.invalid";
-    },
-    (f) => {
-      for (const rows of [f.apps, f.details]) rows[0].aud = "2".repeat(64);
-    },
-    (f) => {
-      for (const rows of [f.apps, f.details]) rows[0].aud = "a".repeat(64);
-    },
-    (f) => {
-      for (const rows of [f.apps, f.details]) rows[0].session_duration = "1h";
-    },
-    (f) => {
-      for (const rows of [f.apps, f.details]) rows[0].name = "changed";
-      f.usage.apps[1].name = "changed";
-    },
-    (f) => {
-      for (const rows of [f.apps, f.details])
-        rows[1].destinations[0].worker_id = "d".repeat(32);
-    },
-    (f) => {
-      for (const rows of [f.apps, f.details]) rows[0].policies[0].id = id(6);
-      f.apps[1].policies[0].id = id(6);
-      f.details[1].policies[0].id = id(6);
-      f.policy.id = id(6);
-      for (const key of [policyPath, usagePath])
-        f.table.set(key.replace(id(3), id(6)), f.table.get(key));
-    },
+    (f) => (f.worker.subdomain.url += "/other"),
+    (f) => (f.trust.hostHash = hash("other")),
+    (f) => (f.list.result = []),
+    (f) => f.list.result.push(f.app),
+    (f) => (f.list.result_info.total_count = 2),
+    (f) => (f.list.result_info.page = 2),
+    (f) => (f.detail.id = id(2)),
+    (f) => delete f.detail.aud,
+    (f) => (f.detail.policies[0].id = id(2)),
+    (f) => f.detail.allowed_idps.push(id(2)),
+    (f) => (f.detail.options_preflight_bypass = true),
+    (f) => (f.detail.allow_authenticate_via_warp = true),
+    (f) => (f.detail.read_service_tokens_from_header = "token"),
+    (f) => (f.detail.unknown = true),
+    (f) => f.detail.destinations.push({ type: "worker" }),
+    (f) => (f.detail.policies[0].account_id = "d".repeat(32)),
   ]) {
     const f = fixture();
-    mutate(f);
-    assert.equal((await execute(f)).code, 1);
+    change(f);
+    assert.equal((await exercise(f)).code, 1);
   }
 });
-test("denied scope is classified without echoing credentials, server errors or exception text", async () => {
-  for (const path of fixture().table.keys()) {
+test("missing total requires an empty next page", async () => {
+  for (const rows of [[], [{}]]) {
     const f = fixture();
-    f.table.set(path, () => new Response(token, { status: 403 }));
-    assert.match((await execute(f)).stage, /_DENIED$/);
-    assert.equal(f.calls.at(-1).url, root + path);
+    delete f.list.result_info;
+    f.table.set(root + appsPath.replace("page=1", "page=2"), { result: rows });
+    assert.equal((await exercise(f)).code, rows.length);
   }
-  for (const error of [
+});
+test("public response, arbitrary redirects and login lookalikes fail", async () => {
+  for (const location of [
+    null,
+    "https://evil.invalid/",
+    "https://fixture.cloudflareaccess.com.evil.invalid/cdn-cgi/access/login/",
+    "https://fixture.cloudflareaccess.com/other",
+    login.replace("https:", "http:"),
+  ]) {
+    const f = fixture();
+    f.table.set(`https://${host}/`, () =>
+      location ? Response.redirect(location) : new Response("public"),
+    );
+    assert.equal((await exercise(f)).stage, "PUBLIC_LOGIN");
+  }
+});
+test("denied scope, redirection, bad response and exceptions never expose values", async () => {
+  for (const url of fixture().table.keys()) {
+    const f = fixture();
+    f.table.set(url, () => new Response(token, { status: 403 }));
+    assert.equal((await exercise(f)).code, 1);
+  }
+  for (const bad of [
     () => {
       throw Error(token);
     },
-    () => new Response(token, { status: 302 }),
-    () => new Response(token),
+    () => Response.redirect(login),
     () => Response.json({ success: false, errors: [token] }),
     () =>
       Response.json({
@@ -382,51 +365,7 @@ test("denied scope is classified without echoing credentials, server errors or e
       }),
   ]) {
     const f = fixture();
-    f.table.set(workerPath, error);
-    assert.equal((await execute(f)).code, 1);
-  }
-});
-
-test("audience availability is distinguishable before policy migration without revealing it", async () => {
-  const f = fixture();
-  f.policy.app_count = 1;
-  assert.deepEqual(await inspect(env, f.request, f.trust), {
-    ok: false,
-    stage: "POLICY_COUNT",
-    audReadable: true,
-  });
-  delete f.details[0].aud;
-  assert.deepEqual(await inspect(env, f.request, f.trust), {
-    ok: false,
-    stage: "SHOPPING_AUD",
-  });
-  delete f.apps[0].aud;
-  f.details[0].aud = baseline.details[0].aud;
-  f.policy.app_count = 2;
-  assert.equal((await execute(f)).code, 0);
-});
-test("unknown totals are followed to the end even across short pages", async () => {
-  const f = fixture();
-  for (const path of [appsPath, usagePath]) {
-    const rows = path === appsPath ? f.apps : f.usage.apps;
-    const wrap = (items) => ({
-      result: path === appsPath ? items : { apps: items, cross_account: [] },
-    });
-    f.table.set(path, wrap(rows.slice(0, 1)));
-    f.table.set(path.replace("page=1", "page=2"), wrap(rows.slice(1)));
-    f.table.set(path.replace("page=1", "page=3"), wrap([]));
-  }
-  assert.equal((await execute(f)).code, 0);
-  assert.equal(f.calls.length, 10);
-});
-test("policy owner and policy resolution must stay within the declared account", async () => {
-  const f = fixture();
-  f.policy.account_id = account;
-  f.policy.policy_resolution_account_id = account;
-  assert.equal((await execute(f)).code, 0);
-  for (const key of ["account_id", "policy_resolution_account_id"]) {
-    const g = fixture();
-    g.policy[key] = "b".repeat(32);
-    assert.equal((await execute(g)).stage, "POLICY_RULES");
+    f.table.set(root + workerPath, bad);
+    assert.equal((await exercise(f)).code, 1);
   }
 });

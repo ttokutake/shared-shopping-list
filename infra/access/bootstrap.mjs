@@ -1,20 +1,13 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
-import { allowedEmails } from "../../server/allowlist.ts";
-import { checkBinding, one, text, unrelated, uuid } from "./bindings.mjs";
+import { checkBinding, one, text, uuid } from "./bindings.mjs";
 import { googleSelector } from "./google.mjs";
 import trusted from "./trust.json" with { type: "json" };
-import {
-  checked,
-  checkPolicyShape,
-  checkSameOptions,
-  seconds,
-} from "./validation.mjs";
+import { checked, checkSameOptions, seconds } from "./validation.mjs";
 
 const hex32 = /^[a-f0-9]{32}$/;
 const hex64 = /^[a-f0-9]{64}$/;
 const shopping = "shared-shopping-list";
-const flyers = "supermarket-flyers";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const fingerprint = (values) => digest(JSON.stringify(values));
 const record = (value) =>
@@ -91,7 +84,7 @@ function reader(account, token, request, progress) {
   };
 }
 
-async function pages(get, stage, path, usage = false) {
+async function pages(get, stage, path) {
   const rows = [];
   let total;
   for (let page = 1; page <= 5; page++) {
@@ -99,13 +92,7 @@ async function pages(get, stage, path, usage = false) {
       stage,
       `${path}?page=${page}&per_page=50`,
     );
-    if (usage)
-      checked(
-        record(result) &&
-          equal(Object.keys(result).sort(), ["apps", "cross_account"]) &&
-          equal(result.cross_account, []),
-      );
-    const data = usage ? result.apps : result;
+    const data = result;
     checked(
       Array.isArray(data) &&
         data.length <= 50 &&
@@ -166,30 +153,34 @@ function workerMetadata(worker, trust) {
         host.slice(prefix.length),
       ),
   );
-  const sibling = `${flyers}.${host.slice(prefix.length)}`;
-  checked(digest(sibling) === trust.flyersHostHash);
-  return [host, sibling];
+  checked(digest(host) === trust.hostHash);
+  return host;
 }
 
-function policyRules(policy, id, google, emails, trust, account) {
-  checkPolicyShape(policy, account);
+// The public login check never forwards API credentials or follows redirects.
+async function login(host, request) {
+  const response = await request(`https://${host}/`, {
+    method: "GET",
+    redirect: "manual",
+    credentials: "omit",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
+  await response.body?.cancel();
+  const location = new URL(response.headers.get("location"));
   checked(
-    policy.id === id &&
-      policy.name === "The Tokutakes" &&
-      policy.reusable === true &&
-      policy.decision === "allow" &&
-      equal(policy.require, [{ login_method: { id: google } }]) &&
-      equal(policy.exclude, []) &&
-      seconds(policy.session_duration) === trust.policyHours * 3600,
-  );
-  const expected = emails.map((email) => ({ email: { email } }));
-  checked(
-    equal(policy.include, expected) ||
-      equal(policy.include, expected.toReversed()),
+    !response.redirected &&
+      [302, 303, 307, 308].includes(response.status) &&
+      location.protocol === "https:" &&
+      !location.username &&
+      !location.password &&
+      !location.port &&
+      /^[a-z0-9-]+\.cloudflareaccess\.com$/.test(location.hostname) &&
+      location.pathname.startsWith("/cdn-cgi/access/login/"),
   );
 }
 
-function member(app, detail, policy, google, host, env, trust) {
+function member(app, detail, id, google, host, account, trust) {
   const worker = one(app.destinations)?.worker_id;
   checked(
     text(worker, hex32) &&
@@ -202,13 +193,13 @@ function member(app, detail, policy, google, host, env, trust) {
     hostname: host,
     worker_id: worker,
     app_name: app.name,
-    policy_id: policy.id,
+    policy_id: id,
     google_idp_id: google,
     precedence: trust.precedence,
     auto_redirect: true,
     session_duration: app.session_duration,
   };
-  for (const row of [app, detail]) checkBinding(row, policy, expected, env);
+  for (const row of [app, detail]) checkBinding(row, expected, account);
   checkSameOptions(app, detail);
   checked(
     equal(app.destinations, detail.destinations) &&
@@ -227,17 +218,17 @@ export async function inspect(env, request, trust = trusted) {
     progress.stage = "INPUT";
     const account = env.CLOUDFLARE_ACCOUNT_ID,
       token = env.CLOUDFLARE_READ_TOKEN;
-    const emails = allowedEmails(env.ACCESS_ALLOWED_EMAILS_JSON);
     checked(
       text(account, hex32) &&
         text(token, /^[!-~]{20,1024}$/) &&
-        emails &&
         text(trust.googleSelector, hex64) &&
-        text(trust.flyersHostHash, hex64) &&
-        [trust.policyHours, trust.flyersAppHours].every(
-          (n) => Number.isInteger(n) && n > 0 && n <= 744,
-        ) &&
+        text(trust.hostHash, hex64) &&
         trust.precedence === 1,
+    );
+    progress.stage = "PIN_STATE";
+    const initial = trust.policyTag === null && trust.appPin === null;
+    checked(
+      initial || (text(trust.policyTag, hex64) && text(trust.appPin, hex64)),
     );
     const get = reader(account, token, request, progress);
     const { result: worker } = await get(
@@ -245,19 +236,11 @@ export async function inspect(env, request, trust = trusted) {
       `workers/workers/${shopping}`,
     );
     progress.stage = "WORKER_METADATA";
-    const hosts = workerMetadata(worker, trust);
+    const host = workerMetadata(worker, trust);
     const apps = await pages(get, "APP_LIST", "access/apps");
     progress.stage = "SHOPPING_BINDING";
-    const own = one(
-      apps.filter((a) =>
-        a.destinations?.some(
-          (d) => d.type === "worker" && d.worker_id === worker.id,
-        ),
-      ),
-    );
-    checked(own);
-    // Learn if the bound application's audience is readable even if the
-    // policy is not yet shared. This is not a grant to use that audience.
+    const own = one(apps);
+    checked(own && one(own.destinations)?.worker_id === worker.id);
     const { result: shoppingDetail } = await get(
       "SHOPPING_READ",
       `access/apps/${own.id}`,
@@ -283,99 +266,52 @@ export async function inspect(env, request, trust = trusted) {
         google === google.toLowerCase() &&
         googleSelector(account, google) === trust.googleSelector,
     );
-    const { result: policy } = await get(
-      "POLICY_READ",
-      `access/policies/${id}`,
-    );
-    progress.stage = "POLICY_RULES";
-    policyRules(policy, id, google, emails, trust, account);
-    progress.stage = "POLICY_COUNT";
-    checked(policy.app_count === 2);
-    const usage = await pages(
-      get,
-      "POLICY_USAGE",
-      `access/policies/${id}/usage`,
-      true,
-    );
-    progress.stage = "POLICY_TARGETS";
-    const attached = apps.filter((a) => a.policies?.some((p) => p.id === id));
-    const other = one(attached.filter((a) => a.id !== own.id));
-    checked(
-      other &&
-        attached.length === 2 &&
-        usage.length === 2 &&
-        attached.every((a) =>
-          usage.some((u) => u.id === a.id && u.name === a.name),
-        ),
-    );
-    const target = [own, other];
-    checked(
-      unique(target.map((a) => a.name)) &&
-        unique(target.map((a) => one(a.destinations)?.worker_id)),
-    );
-    const workerIds = new Set(
-      target.map((a) => one(a.destinations)?.worker_id),
-    );
-    for (const app of apps.filter((a) => !target.includes(a))) {
-      const e = { policy_id: id, hostname: hosts[0] };
-      checked(unrelated(app, e, account, workerIds));
-      if (!one(app.destinations)?.worker_id)
-        checked(
-          unrelated(app, { ...e, hostname: hosts[1] }, account, workerIds),
-        );
-    }
-    const evidence = [],
-      auds = [];
-    for (const [i, app] of target.entries()) {
-      const role = i === 0 ? "SHOPPING" : "FLYERS";
-      const { result: detail } =
-        i === 0
-          ? { result: shoppingDetail }
-          : await get(`${role}_READ`, `access/apps/${app.id}`);
-      progress.stage = `${role}_DETAIL`;
-      evidence.push(
-        member(app, detail, policy, google, hosts[i], account, trust),
-      );
-      progress.stage = `${role}_AUD`;
-      checked(
-        text(detail.aud, hex64) &&
-          (!Object.hasOwn(app, "aud") || detail.aud === app.aud),
-      );
-      auds.push(detail.aud);
-    }
-    progress.stage = "AUD_COLLISION";
-    checked(unique(auds));
-    progress.stage = "FLYERS_DURATION";
-    checked(seconds(other.session_duration) === trust.flyersAppHours * 3600);
-    const proof = fingerprint([
-      "flyers-host-v1",
-      account,
-      hosts[1],
-      evidence[1][3],
-    ]);
-    const explicit =
-      equal(other.self_hosted_domains, [hosts[1]]) ||
-      one(other.destinations)?.uri === hosts[1];
-    // If Access only returns a Worker ID, an independently reviewed Flyers
-    // metadata proof is required. No second Worker's API token is requested.
-    const candidate = fingerprint([
-      "pair-v1",
-      account,
-      evidence,
+    const policyTag = fingerprint(["access-policy-v1", account, id]);
+    if (!initial) checked(policyTag === trust.policyTag);
+    progress.stage = "APP_SETTINGS";
+    const identity = member(
+      own,
+      shoppingDetail,
       id,
-      policy.session_duration,
       google,
-      auds,
-    ]);
-    if (!explicit && proof !== trust.flyersWorkerProof)
-      return { ok: false, stage: "FLYERS_HOST_UNPROVEN", candidate };
-    if (trust.approvedPair === null)
-      return { ok: false, stage: "PAIR_REVIEW_REQUIRED", candidate };
-    progress.stage = "PAIR_MISMATCH";
-    checked(
-      text(trust.approvedPair, hex64) && candidate === trust.approvedPair,
+      host,
+      account,
+      trust,
     );
-    return { ok: true, stage: "PAIR_CONFIRMED" };
+    const appPin = fingerprint([
+      "shopping-app-v1",
+      account,
+      identity,
+      shoppingDetail.aud,
+    ]);
+    progress.stage = "APP_PIN";
+    if (!initial) checked(appPin === trust.appPin);
+    progress.stage = "PUBLIC_LOGIN";
+    await login(host, request);
+    if (initial) {
+      // The token's independently reviewed scope is one Individual Access Policy.
+      // Never enumerate policies or use rules, counts or usage to infer identity.
+      const { result: policy } = await get(
+        "INITIAL_POLICY_READ",
+        `access/policies/${id}`,
+      );
+      progress.stage = "INITIAL_POLICY_IDENTITY";
+      checked(
+        record(policy) &&
+          policy.id === id &&
+          policy.name === "The Tokutakes" &&
+          (policy.uid === undefined || policy.uid === id) &&
+          (policy.account_id === undefined || policy.account_id === account),
+      );
+      return {
+        ok: false,
+        stage: "REVIEW_REQUIRED",
+        policyTag,
+        appPin,
+        duration: seconds(own.session_duration),
+      };
+    }
+    return { ok: true, stage: "OWN_BINDING_OK" };
   } catch {
     return { ok: false, ...progress };
   }
