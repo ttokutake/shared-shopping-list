@@ -20,6 +20,7 @@ export function localRuntime({
   identity,
   persist,
   audience = "local",
+  authenticatedAudience = "local",
   allowed = JSON.stringify(members.map((m) => m.email)),
   mockPush = false,
   vapid = mockPush ? testVapid() : undefined,
@@ -39,7 +40,9 @@ export function localRuntime({
         config: {
           name: config.name,
           compatibilityDate: config.compatibility_date,
-          access: identity ? { dev: { aud: "local", identity } } : undefined,
+          access: identity
+            ? { dev: { aud: authenticatedAudience, identity } }
+            : undefined,
           manifest: {
             mainModule: entry ? "local.js" : mockPush ? "mock.js" : file,
             modulesRoot: process.cwd(),

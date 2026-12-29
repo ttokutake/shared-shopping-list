@@ -1,24 +1,34 @@
 name: Read-only Access bootstrap
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "37 22 * * *"
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
 permissions:
   contents: read
 
 jobs:
   preflight:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Require a manual first run on protected main
+      - name: Require a trusted first run on protected main
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = ttokutake/shared-shopping-list
-          test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_REF" = refs/heads/main
-          test "$GITHUB_ACTOR" = ttokutake
-          test "$GITHUB_TRIGGERING_ACTOR" = ttokutake
+          if [[ "$GITHUB_EVENT_NAME" = workflow_dispatch ]]; then
+            test "$GITHUB_ACTOR" = ttokutake
+            test "$GITHUB_TRIGGERING_ACTOR" = ttokutake
+          fi
           if [[ "$GITHUB_REF_PROTECTED" != true ]]; then
             echo "::error::MAIN_PROTECTION_REQUIRED"
             exit 1
@@ -36,6 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { assets } from "../.worker/assets";
 import { type Change, valid } from "../src/model.ts";
 import { identify } from "./identity.ts";
@@ -20,13 +21,23 @@ function secure(res: Response) {
   headers.set("referrer-policy", "no-referrer");
   return new Response(res.body, { status: res.status, headers });
 }
+// Keep existing raw bindings (including local databases) stable. For a
+// production pin only the digest of the authenticated audience may match.
+function matchesAudience(expected: string, actual: unknown) {
+  if (!expected || typeof actual !== "string" || !actual) return false;
+  if (!expected.startsWith("sha256:")) return actual === expected;
+  return (
+    /^[a-f0-9]{64}$/.test(actual) &&
+    `sha256:${createHash("sha256").update(actual).digest("hex")}` === expected
+  );
+}
 async function handle(req: Request, env: Env, ctx: ExecutionContext) {
   const url = new URL(req.url);
   const deny = new Response(null, { status: 403 });
   if (
     url.protocol !== "https:" ||
-    !env.ACCESS_AUD ||
-    ctx.access?.aud !== env.ACCESS_AUD ||
+    !ctx.access ||
+    !matchesAudience(env.ACCESS_AUD, ctx.access.aud) ||
     url.search
   )
     return deny;

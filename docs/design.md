@@ -33,7 +33,7 @@
 
 ## 認証と同期
 
-[Worker 単位の Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) は WebSocket 非対応で、Static Assets の内部ルーターも ctx.access を引き継がない。Vite 出力を Worker に埋め込み、全経路で HTTPS、専用の ACCESS_AUD との完全一致、ctx.access.getIdentity() の user_uuid とメールの存在・書式を確認する。UUID 欠落時のメール代用は行わない。受信した認証ヘッダーは直接使わない。一覧や認証情報は端末に永続保存せず、非表示時に一覧を消して通信を止める。
+[Worker 単位の Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) は WebSocket 非対応で、Static Assets の内部ルーターも ctx.access を引き継がない。Vite 出力を Worker に埋め込み、全経路で HTTPS、専用の ACCESS_AUD との照合、ctx.access.getIdentity() の user_uuid とメールの存在・書式を確認する。UUID 欠落時のメール代用は行わない。受信した認証ヘッダーは直接使わない。一覧や認証情報は端末に永続保存せず、非表示時に一覧を消して通信を止める。
 
 表示時と更新時は即座に同期。変化がなければ 10、20、40、60 秒と間隔を延ばす。2台が常に10秒間隔で表示しても定期取得は1日17,280回。追加操作、再表示、他アプリ分も含めて [Workers](https://developers.cloudflare.com/workers/platform/limits/) と [SQLite DO](https://developers.cloudflare.com/durable-objects/platform/pricing/) の Free 枠を確認する。上限時の有料移行は行わない。
 
@@ -41,7 +41,7 @@
 
 Worker は静的資産、一覧、更新、通知の全リクエストで、Access が検証したメールを Secret `ACCESS_ALLOWED_EMAILS_JSON` と照合する。JSON 形式の異なる2件のメール文字列の配列が必須。未設定、不正な値、大文字小文字だけが異なる重複、対象外の人は拒否する。一般的な ASCII アドレスのみ対応し、空白除去や Gmail のドット・別名の統合はしない。表示名はこの配列に含めない。
 
-同じ SQLite DO の内部 KV に、認可の照合用として `access` 1キーだけを使う。最大2人分のハッシュの組を保持する。一方は専用 AUD と Access の user_uuid、もう一方は専用 AUD と正規化・ソートした許可ペアと本人の位置に基づく。メールの配列順と英字の大小は無視する。初回の認証済みアクセスで対応を固定し、UUID の再割当てや入れ替えを拒否する。許可ペアや AUD が変わった場合は DB 利用と通知を停止し、送信待ちを破棄する。設定変更には別途本人確認と移行が必要。
+同じ SQLite DO の内部 KV に、認可の照合用として `access` 1キーだけを使う。最大2人分のハッシュの組を保持する。一方は専用 AUD の照合値と Access の user_uuid、もう一方は同じ照合値と正規化・ソートした許可ペアと本人の位置に基づく。メールの配列順と英字の大小は無視する。初回の認証済みアクセスで対応を固定し、UUID の再割当てや入れ替えを拒否する。許可ペアや AUD が変わった場合は DB 利用と通知を停止し、送信待ちを破棄する。設定変更には別途本人確認と移行が必要。
 
 表示名はブラウザの localStorage に保存する。キーには一覧取得後に受け取る用途別ハッシュ `owner` を使う。更新は毎回 Worker が本人から導出した値と照合し、別人の操作や再送を拒否する。名前は認証にも通知先の判断にも使わない。初回の入力途中で非表示になった場合はメモリだけに下書きを残し、同じ本人を再確認した場合に限り戻す。保存が拒否された場合はダイアログで知らせる。共有ブラウザではサイトデータの閲覧者に保存名が見える点に注意。
 
@@ -59,13 +59,26 @@ Worker は静的資産、一覧、更新、通知の全リクエストで、Acce
 - 本番設定時は Worker の Secret に VAPID_PRIVATE_KEY、VAPID_PUBLIC_KEY、VAPID_SUBJECT を設定する。鍵は P-256 の秘密鍵32バイトと非圧縮公開鍵65バイトをパディングなしの base64url で表す。連絡先はプッシュ事業者に渡るので通知専用の mailto アドレスを選ぶ。ブラウザには公開鍵のみ渡す。設定がない場合や鍵の不一致時はボタンを出さず購読登録を拒否する。鍵の切り替え前に旧購読を解除し、切り替え後に各端末で登録し直す。
 - 初回利用時は実機でホーム画面からの再ログイン・購読・受信・解除を確認する。送信先やヘッダー、本文を含む通信ログを有効にしない。
 
-## 初回公開前の作業
+## 本番への配信
 
-1. GitHub で初回 main とブランチ保護を準備。verify、CodeQL の両言語を必須化し、Dependency Review が使えることを確認する。Renovate の対象指定と自動マージ許可は別設定。利用できない有料機能は有効化しない。
-2. Cloudflare Free の専用 Worker に、まず全拒否の入口だけを準備する。workers.dev に Worker 単位の Access を設定。Google のログインだけを使い、Allow は個別の2アドレスのみ。Bypass、別ルート、Preview URL、Workers Builds を無効にする。
-3. Worker の ACCESS_AUD に対象アプリの Audience を設定する。ACCESS_ALLOWED_EMAILS_JSON は許可した2人のメールアドレスを文字列の配列にした JSON を Secret として指定する。表示名は端末のブラウザごとに本人が設定する。実値は Git、ログ、チャットに残さない。
-4. 本番配信を追加する前に、信頼済み main から Access を読み取り専用で監査する仕組みを用意し、PR・日次・配信前に照合する。監査用と対象 Worker 配信用の最小権限トークンを分離する。保護された main の最新 SHA のみを一度だけ配信し、検証済み bundle/worker.js と wrangler.jsonc の SHA-256 を確認。Wrangler の再バンドルを避け、初回 v1 の SQLite マイグレーションを適用する。
-5. 未認証と許可外の HTML・JS・CSS・API 拒否、両アカウントの同期、セッション切れと再ログイン、iPhone の復帰、Alarm を本番入口で検証する。異常時は入口を閉じ、データを保持して検証済みの互換 Worker に戻す。
+1. 本番の専用 Worker は workers.dev の Worker 単位の Access で保護する。Google のみ、許可2人のみ、Bypass なしにする。プレビュー、別ルート、Workers Builds は無効にする。共通ポリシーの内容は所有者が管理する。[自アプリの監査範囲](../infra/access/README.md) にはポリシーの条件や全利用先の確認は含まれない。
+2. [CI](../.github/workflows/ci.yml) は PR で実サービスの資格情報を使わず、合成値の監査・配信テストと workerd・ブラウザの検証を行う。通常の PR と必須の verify・CodeQL を通してマージする。**この仕組みを追加したマージ自体が初回配信の契機になる。**
+3. 保護された main の push 初回だけ、検証済みの Worker と wrangler.jsonc の2ファイルを1日保存する。監査は同じ SHA の CodeQL 成功後、最新 main から行う。監査と配信の両方で古いコミット、再実行、Cloudflare GitHub App の重複ビルドを拒否する。アカウントと監査結果が同一実行・同一成果物に対応することを照合する。
+4. [配信処理](../infra/publish.mjs) はファイル名・SHA-256・Worker 名・プレビュー無効・DO の定義と v1 移行を確認する。固定版 Wrangler の `deploy worker.js --no-bundle --secrets-file` で配信する。再バンドルしない。初回の SQLite DO クラス登録と、起動時の[データ移行](data.md)は別処理。
+5. 配信後は未認証でのログイン転送、許可外の拒否、両者での同期と再ログイン、iPhone の復帰を確認する。配信中の失敗は反映の有無をまず確認する。異常時は入口を閉じ、DO を削除せず互換性のある版へ通常の修正 PR で戻す。失敗した実行の再配信はしない。
+
+### 設定の受け渡し
+
+| 場所                                                 | 用途                                                 |
+| ---------------------------------------------------- | ---------------------------------------------------- |
+| リポジトリ変数 `CLOUDFLARE_ACCOUNT_ID`               | 監査と配信の両方で同じアカウントを指定               |
+| `cloudflare-read` の `CLOUDFLARE_READ_TOKEN`         | 自アプリと自 Worker の読み取り。保護された main のみ |
+| `cloudflare-production` の `CLOUDFLARE_DEPLOY_TOKEN` | 専用 Worker の配信。保護された main のみ             |
+| リポジトリ Secret `ACCESS_ALLOWED_EMAILS_JSON`       | 配信ステップだけで検証する許可メール2件の JSON 配列  |
+
+本番では監査済みの AUD の SHA-256 に `sha256:` を付けて Worker の `ACCESS_AUD` に設定する。署名検証済みの `ctx.access.aud` を同様にハッシュ化して比較する。既存の開発用の生の値は従来どおり完全一致で比較し、旧 DB の認可用ハッシュを維持する。配信開始後に形式を切り替えると利用者の照合値も変わるため、手動で上書きしない。
+
+[Wrangler の秘密値ファイル](https://developers.cloudflare.com/workers/configuration/secrets/#secrets-on-deployed-workers) は `ACCESS_AUD` と `ACCESS_ALLOWED_EMAILS_JSON` だけを一時ディレクトリ内に権限0600で作り、成否にかかわらず削除する。Wrangler の出力は転送せず、ログ保存も止める。成功時だけ形式を検証したバージョンIDと LIST の紐付け確認結果を表示する。既存の任意の VAPID Secret は更新対象に含めない。通知を使わなければ VAPID 設定は不要。
 
 ## テストの境界
 
