@@ -500,7 +500,7 @@ test("real DO only queues committed changes for partner devices and cleans expir
   }
 });
 
-function pairedTest(vapid) {
+function pairedTest(vapid, pushService) {
   const identities = {
     a: members[0],
     b: members[1],
@@ -520,9 +520,10 @@ function pairedTest(vapid) {
   return localRuntime({
     vapid,
     mockPush: true,
+    pushService,
     entry: `
  import worker from "./worker.js";
- export {ShoppingList} from "./mock.js";
+ export {ShoppingList} from "${pushService ? "./worker.js" : "./mock.js"}";
  export default {fetch(req,env){
    const user=req.headers.get("x-test-user");
    const identity=${JSON.stringify(identities)}[user];
@@ -1023,4 +1024,66 @@ test("a late migration failure rolls back the author rewrite, DDL and access pin
     await mf.dispose();
   }
   assert.deepEqual(await inspect(false), before);
+});
+
+test("workerd sends the partner's purchase via fetch and never follows redirects", async () => {
+  const vapid = testVapid();
+  const android = receiver();
+  const endpoint = `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`;
+  const requests = [];
+  // Intercept after the runtime has validated fetch options, never on the network.
+  const mf = pairedTest(vapid, async (request) => {
+    const headers = {};
+    for (const name of [
+      "Authorization",
+      "Content-Encoding",
+      "Content-Type",
+      "TTL",
+    ])
+      headers[name] = request.headers.get(name);
+    requests.push({
+      expected: request.url === endpoint && request.method === "POST",
+      headers: JSON.stringify(headers),
+      payload: await request.arrayBuffer(),
+    });
+    return new Response(null, {
+      status: 307,
+      headers: { location: "https://redirect.invalid/" },
+    });
+  });
+  try {
+    const a = client(mf, "a");
+    const { owner } = await a(api);
+    const subscription = { endpoint, keys: android.keys, expirationTime: null };
+    assert.ok(
+      (await a(pushUrl, { owner, action: "enable", subscription })).enabled,
+    );
+    const id = crypto.randomUUID();
+    await a(api, {
+      owner,
+      id,
+      kind: "add",
+      name: "牛乳",
+      author: members[0].name,
+      due: null,
+      issued: Date.now(),
+    });
+    await mf.unsafeEvictDurableObject(...target);
+    const b = client(mf, "b");
+    const buy = { owner: (await b(api)).owner, kind: "buy", version: 0, id };
+    await b(api, buy);
+    await b(api, buy);
+    const db = await mf.unsafeGetDurableObjectStorage(...target);
+    const pending = () => db.exec("SELECT 1 FROM deliveries");
+    for (let i = 0; i < 50 && (await pending()).length; i++) await delay(100);
+    assert.equal(requests.length, 1);
+    assert.equal((await pending()).length, 0);
+    assert.ok(requests[0].expected);
+    assert.equal(
+      android.read(requests[0], vapid, "https://fcm.googleapis.com").kind,
+      "buy",
+    );
+  } finally {
+    await mf.dispose();
+  }
 });

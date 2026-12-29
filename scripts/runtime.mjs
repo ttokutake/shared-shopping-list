@@ -24,6 +24,7 @@ export function localRuntime({
   allowed = JSON.stringify(members.map((m) => m.email)),
   offline = false,
   mockPush = false,
+  pushService,
   vapid = mockPush ? testVapid() : undefined,
 } = {}) {
   const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
@@ -38,14 +39,18 @@ export function localRuntime({
     telemetry: { enabled: false },
     workers: [
       {
-        dev: offline
-          ? {
-              outboundService: {
-                type: "fetcher",
-                handler: () => new Response(null, { status: 403 }),
-              },
-            }
-          : undefined,
+        dev:
+          offline || mockPush
+            ? {
+                outboundService: {
+                  type: "fetcher",
+                  handler:
+                    !offline && pushService
+                      ? pushService
+                      : () => new Response(null, { status: 403 }),
+                },
+              }
+            : undefined,
         config: {
           name: config.name,
           compatibilityDate: config.compatibility_date,
@@ -126,7 +131,7 @@ function mockTransport() {
        ...sender,
        request:async(url,init)=>{
          const sql=this.ctx.storage.sql;
-         if(init.redirect!=="error"||init.method!=="POST"||!init.signal||Number(init.headers.TTL)>300) throw Error();
+         if(init.redirect!=="manual"||init.method!=="POST"||!init.signal||Number(init.headers.TTL)>300) throw Error();
          sql.exec("CREATE TABLE IF NOT EXISTS sent(payload BLOB, status INTEGER, headers TEXT)");
          const status=url.includes("/gone-")?410:url.includes("/missing-")?404:url.includes("/retry-")&&!sql.exec("SELECT 1 FROM sent WHERE status=503").toArray().length?503:201;
          sql.exec("INSERT INTO sent VALUES(?,?,?)",new Uint8Array(init.body).buffer,status,JSON.stringify(init.headers));
