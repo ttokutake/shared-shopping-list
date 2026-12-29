@@ -1,19 +1,9 @@
 import { parseArgs } from "node:util";
 import { localRuntime, members } from "./runtime.mjs";
 
-const {
-  values: { port, host },
-} = parseArgs({
-  options: {
-    host: { type: "string", default: "127.0.0.1" },
-    port: { type: "string", default: "3000" },
-    strictPort: { type: "boolean" },
-  },
-});
-if (host !== "127.0.0.1") throw Error("Local only");
-const test = process.env.LIST_E2E === "1";
 // Only this local entry supplies an Access context. Never bundled by Wrangler.
-const entry = `
+export function localEntry(test = false) {
+  return `
 import worker from "./worker.js";
 export { ShoppingList } from "${test ? "./mock.js" : "./worker.js"}";
 export default {
@@ -33,10 +23,25 @@ export default {
  return response
  }
 }`;
-const runtime = localRuntime({
-  port: Number(port),
-  entry,
-  mockPush: test,
-  persist: test ? undefined : ".wrangler/local",
-});
-console.log((await runtime.ready).href);
+}
+
+if (import.meta.main) {
+  const {
+    values: { port, host },
+  } = parseArgs({
+    options: {
+      host: { type: "string", default: "127.0.0.1" },
+      port: { type: "string", default: "3000" },
+      strictPort: { type: "boolean" },
+    },
+  });
+  if (host !== "127.0.0.1") throw Error("Local only");
+  const test = process.env.LIST_E2E === "1";
+  const runtime = localRuntime({
+    port: Number(port),
+    entry: localEntry(test),
+    mockPush: test,
+    persist: test ? undefined : ".wrangler/local",
+  });
+  console.log((await runtime.ready).href);
+}

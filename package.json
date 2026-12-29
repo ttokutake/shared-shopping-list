@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm build && node scripts/dev.mjs",
+    "dev:seed": "node scripts/seed.mjs",
     "build": "vite build && node scripts/build.mjs",
     "lint": "biome ci .",
     "typecheck": "tsc --noEmit && tsc -p server",
