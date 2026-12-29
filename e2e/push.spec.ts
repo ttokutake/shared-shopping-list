@@ -1,6 +1,6 @@
 import { createECDH, randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { account } from "./accounts.ts";
+import { account, start } from "./accounts.ts";
 
 test("explicit permission only, subscription toggle, refresh and denial", async ({
   page,
@@ -9,7 +9,6 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
   baseURL,
   browserName,
 }, info) => {
-  await account(request, "a");
   const owner = await account(request, "b");
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.setViewportSize({ width: 320, height: 640 });
@@ -60,7 +59,7 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
       }),
     });
   }, device);
-  await page.goto("/");
+  await start(page);
   const toggle = page.locator("#push");
   await expect(toggle).toHaveText("通知 OFF");
   await expect(toggle).toBeVisible();
@@ -88,6 +87,7 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
   };
   await change({
     kind: "add",
+    author: "はる",
     name: "小麦粉",
     message: "特売なら",
     issued: Date.now(),

@@ -1,3 +1,4 @@
+export const retryWindow = 600000;
 export const day = 86_400_000;
 export const purchaseRetention = 7 * day;
 export const today = (now: number) =>
@@ -14,6 +15,7 @@ export interface Item {
 export type Change =
   | {
       kind: "add";
+      author: string;
       id: string;
       name: string;
       message?: string;
@@ -21,18 +23,26 @@ export type Change =
       issued: number;
     }
   | { kind: "buy" | "undo" | "delete"; id: string; version: number };
-export type ProfileChange = { name: string; revision: number };
-export type Profile = {
+export type Snapshot = {
   owner: string;
-  viewer: string | null;
-  revision: number;
-};
-export type Snapshot = Profile & {
   now: number;
   items: Item[];
-  viewer: string;
   pushKey?: string;
 };
+
+export function normalizeName(name: unknown) {
+  if (typeof name !== "string" || name.length > 24) return;
+  const normalized = name.normalize("NFKC").trim();
+  if (
+    !normalized ||
+    normalized.length > 24 ||
+    normalized.includes("@") ||
+    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name) ||
+    !/[^\p{Default_Ignorable_Code_Point}\s]/u.test(normalized)
+  )
+    return;
+  return normalized;
+}
 export function valid(value: unknown, now: number): value is Change {
   const change = value as Change;
   if (
@@ -44,6 +54,7 @@ export function valid(value: unknown, now: number): value is Change {
   if (change.kind === "add") {
     const { name, due, issued } = change;
     return (
+      !!normalizeName(change.author) &&
       typeof name === "string" &&
       name.trim().length > 0 &&
       name.length <= 80 &&
@@ -57,7 +68,7 @@ export function valid(value: unknown, now: number): value is Change {
           new Date(due).toISOString().startsWith(due))) &&
       Number.isSafeInteger(issued) &&
       issued <= now + 5000 &&
-      issued > now - 600000
+      issued > now - retryWindow
     );
   }
   return (
