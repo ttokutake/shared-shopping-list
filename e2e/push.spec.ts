@@ -68,14 +68,37 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
     "yes",
   );
   await expect(page.locator("#add")).toBeInViewport({ ratio: 1 });
-  await page.screenshot({ path: info.outputPath("off.png") });
+  const edit = page.getByRole("button", { name: "名前変更" });
+  const layout = async (state: string) => {
+    for (const width of [280, 320, 390, 1280]) {
+      await page.setViewportSize({ width, height: width <= 320 ? 568 : 844 });
+      const heading = await page.locator("h1").boundingBox();
+      const name = await edit.boundingBox();
+      const push = await toggle.boundingBox();
+      if (!heading || !name || !push) throw Error("Missing header");
+      expect(name.y).toBe(push.y);
+      expect(name.x + name.width).toBeLessThan(push.x);
+      expect(push.x + push.width).toBeLessThanOrEqual(width - 16);
+      for (const button of [name, push]) {
+        expect(button.width).toBeGreaterThanOrEqual(44);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+      }
+      if (width >= 320) {
+        expect(heading.x + heading.width).toBeLessThan(name.x);
+        expect(heading.y).toBeLessThan(name.y + name.height);
+      } else {
+        expect(heading.y + heading.height).toBeLessThan(name.y);
+      }
+      await page.screenshot({ path: info.outputPath(`${state}-${width}.png`) });
+    }
+  };
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await layout("off");
   await toggle.click();
   await expect(toggle).toHaveText("通知 ON");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("body")).toHaveAttribute("data-requested", "yes");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: info.outputPath("on.png") });
-  await page.setViewportSize({ width: 1280, height: 844 });
-  await page.screenshot({ path: info.outputPath("pc.png") });
+  await layout("on");
   // The other account writes through the real route before the simulated push.
   const id = crypto.randomUUID();
   const change = async (data: object) => {
@@ -99,7 +122,7 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
   });
   if (browserName === "chromium") {
     const worker = context.serviceWorkers()[0];
-    const results = await worker.evaluate(async () => {
+    const { id: eventId, notices } = await worker.evaluate(async () => {
       const scope = self as unknown as {
         registration: { showNotification: unknown };
         dispatchEvent: (event: Event) => void;
@@ -123,11 +146,20 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
         scope.dispatchEvent(event);
         await finished;
       }
-      return notices;
+      return { id, notices };
     });
-    expect(results).toHaveLength(4);
-    expect(results[0]).toEqual(results[1]);
-    expect(JSON.stringify(results)).not.toContain("秘密");
+    const notice = (body: string) => ({
+      title: "共有買い物リスト",
+      body,
+      tag: `list-${eventId}`,
+      renotify: false,
+    });
+    expect(notices).toEqual([
+      notice("品物が追加されました"),
+      notice("品物が追加されました"),
+      notice("品物が購入済みになりました"),
+      notice("品物が削除されました"),
+    ]);
   } else {
     await page.evaluate(() =>
       navigator.serviceWorker.dispatchEvent(

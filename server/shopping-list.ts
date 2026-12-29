@@ -92,11 +92,13 @@ export class ShoppingList extends DurableObject<ListEnv> {
         if (
           change &&
           this.#store.apply(change, now) &&
-          change.kind !== "undo" &&
           recipient &&
           this.transport
-        )
-          this.#push.enqueue(change.kind, recipient, now);
+        ) {
+          // Undo returns the existing item to the shopping list. Only the notification uses "add".
+          const kind = change.kind === "undo" ? "add" : change.kind;
+          this.#push.enqueue(kind, recipient, now);
+        }
       });
       await this.#schedule();
     }
