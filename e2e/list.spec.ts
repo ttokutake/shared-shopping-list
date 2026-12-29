@@ -63,7 +63,7 @@ test("first visit requires a name, rename and account switching", async ({
   await expect(field).toHaveValue("あおい");
   await page.getByRole("button", { name: "登録" }).click();
   const edit = page.getByRole("button", { name: "表示名を変更" });
-  await expect(edit).toContainText("あおい");
+  await expect(page.locator("#viewer")).toHaveText("あおい");
   expect(calls).toEqual([...Array(4).fill("GET /api/list")]);
   await page.locator("#name").fill("牛乳");
   await page.getByRole("button", { name: "追加", exact: true }).click();
@@ -92,7 +92,7 @@ test("first visit requires a name, rename and account switching", async ({
   await page.locator("#save").click();
   await expect(page.locator("li")).toContainText("あおい");
   await page.reload();
-  await expect(edit).toContainText("冬空");
+  await expect(page.locator("#viewer")).toHaveText("冬空");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: info.outputPath("renamed.png") });
   await page.locator("#name").fill("未送信の下書き");
@@ -104,14 +104,14 @@ test("first visit requires a name, rename and account switching", async ({
   await expect(field).toHaveValue("");
   await field.fill("はる");
   await page.locator("#save").click();
-  await expect(edit).toContainText("はる");
+  await expect(page.locator("#viewer")).toHaveText("はる");
   await expect(dialog).toBeHidden();
   await expect(field).toHaveValue("");
   await expect(page.locator("#name")).toHaveValue("");
   await expect(page.locator("li")).toContainText("あおい");
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.reload();
-  await expect(edit).toContainText("冬空");
+  await expect(page.locator("#viewer")).toHaveText("冬空");
   await page.locator("#name").fill("チーズ");
   await page.locator("#add button[type=submit]").click();
   await expect(page.locator("li").last()).toContainText("冬空");
@@ -119,10 +119,11 @@ test("first visit requires a name, rename and account switching", async ({
   expect(calls.some((c) => c.includes("/api/profile"))).toBe(false);
   const storage = await page.evaluate(() => JSON.stringify(localStorage));
   expect(storage).not.toMatch(/牛乳|チーズ|example.invalid|00000000-0000|uid:/);
-  page.on("dialog", (d) => d.accept());
-  await page.getByLabel("削除").last().click();
+  await page.locator("li .remove").last().click();
+  await page.getByRole("dialog").getByRole("button", { name: "削除" }).click();
   await expect(page.locator("li")).toHaveCount(1);
-  await page.getByLabel("削除").click();
+  await page.locator("li .remove").click();
+  await page.getByRole("dialog").getByRole("button", { name: "削除" }).click();
   await expect(page.locator("li")).toHaveCount(0);
 });
 
@@ -174,7 +175,7 @@ test("long names fit, sync across tabs and stay local to the browser", async ({
   await second.locator("#display").fill("夏空");
   await second.locator("#save").click();
   await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(edit).toContainText("夏空");
+  await expect(page.locator("#viewer")).toHaveText("夏空");
   const other = await browser.newPage({
     baseURL,
     extraHTTPHeaders: { "x-test-user": "a" },
@@ -185,7 +186,7 @@ test("long names fit, sync across tabs and stay local to the browser", async ({
   await other.close();
   await second.close();
   await page.reload();
-  await expect(edit).toContainText("夏空");
+  await expect(page.locator("#viewer")).toHaveText("夏空");
 });
 
 test("storage failures keep the local draft and never send names", async ({
@@ -327,9 +328,9 @@ test("two screens, lost response, purchase, undo and delete", async ({
   await a.screenshot({ path: info.outputPath("narrow.png") });
   await a.getByText("取り消す").click();
   await expect(a.locator(".done")).toBeHidden();
-  a.on("dialog", (d) => d.accept());
   for (const n of [1, 0]) {
-    await a.getByLabel("削除").first().click();
+    await a.locator("li .remove").first().click();
+    await a.getByRole("dialog").getByRole("button", { name: "削除" }).click();
     await expect(a.locator("li")).toHaveCount(n);
   }
   await b.reload();
@@ -501,8 +502,8 @@ test("choose and clear a date, then add without a deadline", async ({
   await expect(page.locator("li")).toContainText("いつでもOK");
   await page.reload();
   await expect(page.locator("li")).toContainText("いつでもOK");
-  page.on("dialog", (dialog) => dialog.accept());
-  await page.getByLabel("削除").click();
+  await page.locator("li .remove").click();
+  await page.getByRole("dialog").getByRole("button", { name: "削除" }).click();
   await expect(page.locator("li")).toHaveCount(0);
 });
 
@@ -747,7 +748,7 @@ test("old tab retries keep the original plain-text message across purchase, undo
       .locator("main")
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   ).toBe(true);
-  page.on("dialog", (d) => d.accept());
-  await page.getByLabel("削除").click();
+  await page.locator("li .remove").click();
+  await page.getByRole("dialog").getByRole("button", { name: "削除" }).click();
   await expect(page.locator("li")).toHaveCount(0);
 });
