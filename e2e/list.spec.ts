@@ -256,40 +256,40 @@ test("two screens, lost response, purchase, undo and delete", async ({
   const a = await open("a", 390);
   const b = await open("b", 1280);
   await expect(a.getByLabel("いつまでに")).toHaveValue("");
-  await expect(a.getByText("なし", { exact: true })).toBeVisible();
+  await expect(a.getByText("いつでも", { exact: true })).toBeVisible();
   await a.route("**/api/list", async (route) => {
     if (route.request().method() === "GET") return route.continue();
     await route.fetch();
     await route.abort();
   });
   await a.fill("#name", "牛乳");
-  const note = a.getByLabel("メッセージ（任意・200文字まで）");
-  await a.getByRole("button", { name: "メッセージを添える" }).click();
-  await expect(note).toBeFocused();
-  await note.fill("特売なら2本");
+  await expect(a.locator("#add textarea, #attach")).toHaveCount(0);
+  const submission = a.waitForRequest(
+    (r) => r.url().endsWith("/api/list") && r.method() === "POST",
+  );
   await a.screenshot({ path: info.outputPath("compose.png") });
   await a.setViewportSize({ width: 320, height: 280 });
   await a.getByRole("button", { name: "追加", exact: true }).tap();
   await expect(a.getByText("再試行")).toBeInViewport({ ratio: 1 });
   await expect(a.getByLabel("品名")).toHaveValue("牛乳");
-  await expect(note).toHaveValue("特売なら2本");
-  await expect(a.locator("#attach")).toHaveText("メッセージあり");
+  const payload = (await submission).postDataJSON();
+  expect(payload).toMatchObject({ name: "牛乳", due: null });
+  expect(payload).not.toHaveProperty("message");
   await expect(a.getByLabel("品名")).toBeDisabled();
   await a.setViewportSize({ width: 390, height: 844 });
   await a.unroute("**/api/list");
   await a.getByText("再試行").click();
   await expect(a.locator("li")).toHaveCount(1);
   await expect(b.getByText("あおい")).toBeVisible({ timeout: 24000 });
-  await expect(b.locator("li")).toContainText("期限なし");
-  await expect(b.locator(".note")).toHaveText("特売なら2本");
-  await expect(note).toHaveValue("");
-  await expect(note).toBeHidden();
+  await expect(b.locator("li")).toContainText("いつでも");
+  await expect(b.locator(".note")).toBeHidden();
   await b.fill("#name", "りんご");
   const due = b.getByLabel("いつまでに");
   await due.fill(await due.evaluate((input: HTMLInputElement) => input.min));
   await b.getByRole("button", { name: "追加", exact: true }).click();
   await expect(b.locator("li").getByText("はる")).toBeVisible();
   await expect(due).toHaveValue("");
+  await expect(due).toHaveAccessibleDescription("いつでも");
   await expect(b.locator("li").first()).toContainText("今日まで");
   await b
     .locator("li")
@@ -299,7 +299,6 @@ test("two screens, lost response, purchase, undo and delete", async ({
   await expect(b.locator(".done li")).toContainText("牛乳");
   await a.reload();
   await expect(a.locator(".done li")).toContainText("牛乳");
-  await expect(a.locator(".done .note")).toHaveText("特売なら2本");
   for (const [p, label] of [
     [a, "mobile"],
     [b, "desktop"],
@@ -323,7 +322,6 @@ test("two screens, lost response, purchase, undo and delete", async ({
   await a.screenshot({ path: info.outputPath("narrow.png") });
   await a.getByText("取り消す").click();
   await expect(a.locator(".done")).toBeHidden();
-  await expect(a.locator(".note:visible")).toHaveText("特売なら2本");
   a.on("dialog", (d) => d.accept());
   for (const n of [1, 0]) {
     await a.getByLabel("削除").first().click();
@@ -474,25 +472,28 @@ test("choose and clear a date, then add without a deadline", async ({
   await page.setViewportSize({ width: 320, height: 640 });
   await start(page);
   const picker = page.getByLabel("いつまでに");
-  const clear = page.getByRole("button", { name: "期限をなしに戻す" });
+  const clear = page.getByRole("button", { name: "期限をいつでもに戻す" });
   await expect(picker).toBeEnabled();
   await expect(picker).toHaveAttribute("type", "date");
   await expect(picker).toHaveValue("");
+  await expect(picker).toHaveAccessibleDescription("いつでも");
   await expect(clear).toBeHidden();
   await page.getByLabel("品名").fill("パン");
   await picker.fill("2099-12-31");
   await picker.blur();
   await expect(clear).toBeVisible();
   await expect(page.locator("#date-value")).toHaveText("2099/12/31");
+  await expect(picker).toHaveAccessibleDescription("2099/12/31");
   await page.screenshot({ path: info.outputPath("selected.png") });
   await clear.click();
   await expect(picker).toHaveValue("");
-  await expect(page.getByText("なし", { exact: true })).toBeVisible();
+  await expect(picker).toHaveAccessibleDescription("いつでも");
+  await expect(page.getByText("いつでも", { exact: true })).toBeVisible();
   await expect(clear).toBeHidden();
   await page.getByRole("button", { name: "追加", exact: true }).click();
-  await expect(page.locator("li")).toContainText("期限なし");
+  await expect(page.locator("li")).toContainText("いつでも");
   await page.reload();
-  await expect(page.locator("li")).toContainText("期限なし");
+  await expect(page.locator("li")).toContainText("いつでも");
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByLabel("削除").click();
   await expect(page.locator("li")).toHaveCount(0);
@@ -567,6 +568,13 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   await name.fill("味噌");
   await page.setViewportSize({ width: 320, height: 280 });
   await fits(280 - 12);
+  await pane.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(pane.locator("li").last()).toBeInViewport({ ratio: 1 });
+  expect(await pane.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(
+    96,
+  );
   await expect(add).toHaveCSS("width", "46px");
   await expect(add).toHaveCSS("height", "46px");
   await expect(name).toHaveCSS("width", "256px");
@@ -587,10 +595,12 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
     Object.defineProperty(viewport, "offsetTop", { value: 85 });
     viewport.dispatchEvent(new Event("scroll"));
   });
-  await page.locator("#attach").tap();
-  await expect(page.locator("#note")).toBeFocused();
-  await expect(page.locator("#note")).toBeInViewport({ ratio: 1 });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("味噌");
   await fits(85 + 340 - 34);
+  expect(await pane.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(
+    134,
+  );
   expect(
     await name.evaluate((el) => el.getBoundingClientRect().top),
   ).toBeGreaterThanOrEqual(85);
@@ -641,53 +651,52 @@ test("on resume, hide purchases at 168 hours and keep newer purchases", async ({
   await expect(page.locator(".done li")).toContainText("パン");
 });
 
-test("optional message preserves plain text and fits narrow screens", async ({
+test("old tab retries keep the original plain-text message across purchase, undo and reload", async ({
   page,
+  request,
+  baseURL,
 }, info) => {
+  const value = `特売なら2本\n<img src=x onerror=alert(1)>${"a".repeat(160)}`;
+  const data = {
+    owner: await account(request, "b"),
+    author: "はる",
+    kind: "add",
+    name: "牛乳",
+    message: value,
+    due: null,
+    id: crypto.randomUUID(),
+    issued: Date.now(),
+  };
+  const headers = { "x-test-user": "b", origin: String(baseURL) };
+  for (const attempt of [data, { ...data, message: "" }]) {
+    const response = await request.post("/api/list", {
+      headers,
+      data: attempt,
+    });
+    expect(response.status()).toBe(200);
+    expect((await response.json()).items).toMatchObject([
+      { id: data.id, message: value, due: null },
+    ]);
+  }
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.setViewportSize({ width: 320, height: 640 });
   await start(page);
-  await page.getByLabel("品名").fill("牛乳");
-  await page.locator("#attach").click();
-  const message = page.locator("#note");
-  await expect(message).toHaveAttribute("maxlength", "200");
-  const value = `特売なら2本\n<img src=x onerror=alert(1)>${"a".repeat(160)}`;
-  await message.fill(value);
-  const attach = page.locator("#attach");
-  await attach.click();
-  await expect(message).toBeHidden();
-  await expect(attach).toHaveText("メッセージあり");
-  await attach.click();
-  await expect(message).toBeFocused();
-  await expect(message).toHaveValue(value);
-  const bottom = await page
-    .locator("#name")
-    .evaluate((el) => el.getBoundingClientRect().bottom);
-  expect(
-    await attach.evaluate((el) => el.getBoundingClientRect().top),
-  ).toBeCloseTo(bottom, 0);
-  expect(
-    await message.evaluate((el) => el.getBoundingClientRect().top),
-  ).toBeCloseTo(bottom + 44, 0);
-  await page.screenshot({ path: info.outputPath("note.png") });
-  await page.setViewportSize({ width: 320, height: 280 });
-  await expect(message).toBeFocused();
-  await expect(message).toBeInViewport({ ratio: 1 });
-  const add = page.getByRole("button", { name: "追加", exact: true });
-  await expect(add).toBeInViewport({ ratio: 1 });
-  await page.screenshot({ path: info.outputPath("note-keyboard.png") });
-  await add.click();
-  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(page.locator("#add textarea, #attach")).toHaveCount(0);
   await expect(page.locator(".note")).toHaveText(value);
   await expect(page.locator("li img")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("previous-message.png") });
+  await page.getByText("買ったよ").click();
+  await expect(page.locator(".done .note")).toHaveText(value);
   await page.reload();
+  await expect(page.locator(".done .note")).toHaveText(value);
+  await page.getByText("取り消す").click();
+  await expect(page.locator(".done")).toBeHidden();
   await expect(page.locator(".note")).toHaveText(value);
   expect(
     await page
       .locator("main")
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   ).toBe(true);
-  await page.getByLabel("削除").scrollIntoViewIfNeeded();
   page.on("dialog", (d) => d.accept());
   await page.getByLabel("削除").click();
   await expect(page.locator("li")).toHaveCount(0);

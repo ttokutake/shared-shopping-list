@@ -37,35 +37,13 @@ function required<T extends Element>(value: T | null) {
 const form = required(document.querySelector<HTMLFormElement>("#add"));
 const fields = required(document.querySelector("fieldset"));
 const title = required(document.querySelector<HTMLInputElement>("#name"));
-const note = required(document.querySelector<HTMLTextAreaElement>("#note"));
-const noteField = required(
-  document.querySelector<HTMLLabelElement>("#note-field"),
-);
-const attach = required(document.querySelector<HTMLButtonElement>("#attach"));
-function expandNote(open: boolean) {
-  note.hidden = noteField.hidden = !open;
-  attach.setAttribute("aria-expanded", String(open));
-  attach.textContent = open
-    ? "閉じる"
-    : note.value.trim()
-      ? "メッセージあり"
-      : "メッセージを添える";
-}
-attach.onclick = () => {
-  expandNote(Boolean(noteField.hidden));
-  if (!noteField.hidden) note.focus();
-};
-form.onreset = () => {
-  note.value = "";
-  expandNote(false);
-};
 const due = required(document.querySelector<HTMLInputElement>("#due"));
 const dateValue = required(document.querySelector("#date-value"));
 const clearDate = required(
   document.querySelector<HTMLButtonElement>("#clear-date"),
 );
 function showDate() {
-  dateValue.textContent = due.value.replaceAll("-", "/") || "なし";
+  dateValue.textContent = due.value.replaceAll("-", "/") || "いつでも";
   clearDate.hidden = !due.value;
 }
 due.oninput = showDate;
@@ -225,7 +203,7 @@ function row(item: Item) {
   }
   const date = required(li.querySelector("time"));
   if (item.due === null) {
-    date.replaceWith("期限なし");
+    date.replaceWith("いつでも");
   } else {
     date.dateTime = item.due;
     const current = today(now());
@@ -309,7 +287,6 @@ form.onsubmit = (e) => {
     kind: "add",
     author,
     name: title.value.trim(),
-    message: note.value.trim(),
     due: due.value || null,
     id: crypto.randomUUID(),
     issued: Math.floor(now()),
@@ -374,8 +351,6 @@ async function sync() {
     if (active !== controller) return;
     registrationDraft = undefined;
     clear();
-    // Keep the draft, but make room for retry when the keyboard is open.
-    if (!login) expandNote(false);
     if (login) {
       form.reset();
       showDate();

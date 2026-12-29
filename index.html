@@ -64,17 +64,12 @@
             autocomplete="off"
           >
         </div>
-        <div class="attachment">
-          <button type="button" id="attach" aria-expanded="false" aria-controls="note-field note">メッセージを添える</button>
-          <label id="note-field" for="note" hidden>メッセージ（任意・200文字まで）</label>
-          <textarea id="note" maxlength="200" rows="2" placeholder="例：特売なら2本" autocomplete="off" hidden></textarea>
-        </div>
         <div class="deadline">
           <label for="due">いつまでに</label>
           <div class="date-field">
             <div class="picker">
               <input type="date" id="due" aria-describedby="date-value">
-              <span id="date-value">なし</span>
+              <span id="date-value">いつでも</span>
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
@@ -90,7 +85,7 @@
             <button
               type="button"
               id="clear-date"
-              aria-label="期限をなしに戻す"
+              aria-label="期限をいつでもに戻す"
               hidden
             >
               ×
