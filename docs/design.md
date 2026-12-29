@@ -2,9 +2,21 @@
 
 ## 認証と同期
 
-[Worker 単位の Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) は WebSocket 非対応で、Static Assets の内部ルーターも ctx.access を引き継がない。Vite 出力を Worker に埋め込み、全経路で HTTPS、Access の aud、getIdentity() のメールと2名の許可リストを確認する。受信した認証ヘッダーは直接使わない。端末には永続保存せず、非表示時に一覧を消して通信を止める。
+[Worker 単位の Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) は WebSocket 非対応で、Static Assets の内部ルーターも ctx.access を引き継がない。Vite 出力を Worker に埋め込み、全経路で HTTPS、専用の ACCESS_AUD との完全一致、ctx.access.getIdentity() の user_uuid とメールの存在・書式を確認する。UUID 欠落時のメール代用は行わない。受信した認証ヘッダーは直接使わない。端末には永続保存せず、非表示時に一覧を消して通信を止める。
 
 表示時と更新時は即座に同期。変化がなければ 10、20、40、60 秒と間隔を延ばす。2台が常に10秒間隔で表示しても定期取得は1日17,280回。追加操作、再表示、他アプリ分も含めて [Workers](https://developers.cloudflare.com/workers/platform/limits/) と [SQLite DO](https://developers.cloudflare.com/durable-objects/platform/pricing/) の Free 枠を確認する。上限時の有料移行は行わない。
+
+## 表示名と2人の認可
+
+Worker は静的資産、初回登録、一覧、更新、通知の全リクエストで、Access が検証したメールを Secret `ACCESS_ALLOWED_EMAILS_JSON` と照合する。JSON 形式の異なる2件のメール文字列の配列が必須。未設定、不正な値、大文字小文字だけが異なる重複、対象外の人は拒否する。一般的な ASCII アドレスのみ対応し、空白除去や Gmail のドット・別名の統合はしない。表示名はこの配列に含めない。
+
+SQLite は本人の内部 ID に対し、専用 AUD と正規化してソートした許可ペアと本人の位置から導出したハッシュを一意に紐付ける。配列順と英字の大小は無視する。登録済みのメールに異なる UUID が来た場合やその逆も拒否する。AUD や許可ペアが変わったら DB の利用を停止し、Alarm は保留中の通知を破棄する。旧試作の紐付け未確定プロフィールは元の UUID で確認するまで引き継がない。承認済みの移行なしに許可ペアを変更しない。
+
+本人は専用 AUD と Access の user_uuid から導出したアカウントで特定する。アプリを再作成した場合や UUID が変わった場合は自動で引き継がず、本人確認と個別の移行が必要。内部 ID は端末に渡さない。ブラウザには別の用途名で導出した照合値を返す。すべての更新で照合し、別の人に切り替わった後の再送を拒否する。
+
+未登録時は一覧取得に 428 を返し、本人の登録に必要な情報だけを示す。/api/profile の取得・変更は本人限定。2枠の確保、重複名の検査、更新世代の比較は同じ SQLite トランザクションで行う。改名は過去の品目にも反映し、購読や通知先には影響しない。登録や改名自体は通知しない。
+
+旧品目は author 列の記録を保持し、author_account を空欄のままにする。旧メールハッシュの購読は配信対象から外して保留中の送信も破棄する。登録情報は元の期限で失効する。同じ端末が別の所有者として検出された場合は元の購読を解除し、再度本人の操作で通知を有効化する。旧版への単純な切り戻しは行わない。
 
 ## データ
 
@@ -22,7 +34,7 @@ LIST の household 1個を共有する。購入時刻からサーバー時刻で
 
 - [iOS・iPadOS 16.4 以降](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) は Safari の共有メニューでホーム画面に追加し、そこから開く。Android・PC の対応ブラウザではインストールは任意。通知の許可はボタンを押した時だけ求める。
 - 購読は認証済みアカウントごとに5件まで。端末ごとに有効化し、端末を譲る前に解除する。ログアウトだけでは自動解除されない。登録は最終確認から最長90日で失効する。機種変更や購読の失効後は新しい端末で再設定する。
-- SQLite の devices に購読情報と正規化した認証メールのハッシュを保存する。購読URLや鍵は機密情報。レスポンス・ログ・通知には出さない。Apple、FCM、Mozilla の明示した HTTPS 経路以外は拒否し、リダイレクトは禁止する。未対応のサービスは通常の同期を利用する。
+- SQLite の devices に購読情報とサーバー内部のアカウント識別子を保存する。購読URLや鍵は機密情報。レスポンス・ログ・通知には出さない。Apple、FCM、Mozilla の明示した HTTPS 経路以外は拒否し、リダイレクトは禁止する。未対応のサービスは通常の同期を利用する。
 - 変更が成立したときだけ、相手の有効な端末ごとに同じトランザクションで deliveries を記録する。取消・自動削除は対象外。通知には品名や人名を載せない。購読解除・期限切れ・404・410 で関連分を削除する。最大100件、5分で失効し、Alarm ごとに最大4件処理する。通信失敗・408・429・5xx は5秒、30秒、120秒後の最大3回再試行。受信側は同じイベントの通知タグを再利用する。配信・順序・重複排除は保証されない。
 - [web-push 4.0.0](https://github.com/web-push-libs/web-push) の generateRequestDetails で [RFC 8291](https://datatracker.ietf.org/doc/html/rfc8291) の暗号化と [RFC 8292](https://datatracker.ietf.org/doc/html/rfc8292) の署名を行う。送信は DO の Alarm から Workers fetch を使い、リダイレクトを拒否し、4秒で打ち切る。[2026-08-04 以降の互換日付](https://developers.cloudflare.com/changelog/post/2026-08-04-nodejs-compat-default/) で Node 互換が有効になる。
 - 本番設定時は Worker の Secret に VAPID_PRIVATE_KEY、VAPID_PUBLIC_KEY、VAPID_SUBJECT を設定する。鍵は P-256 の秘密鍵32バイトと非圧縮公開鍵65バイトをパディングなしの base64url で表す。連絡先はプッシュ事業者に渡るので通知専用の mailto アドレスを選ぶ。ブラウザには公開鍵のみ渡す。設定がない場合や鍵の不一致時はボタンを出さず購読登録を拒否する。鍵の切り替え前に旧購読を解除し、切り替え後に各端末で登録し直す。
@@ -32,15 +44,7 @@ LIST の household 1個を共有する。購入時刻からサーバー時刻で
 
 1. GitHub で初回 main とブランチ保護を準備。verify、CodeQL の両言語を必須化し、Dependency Review が使えることを確認する。Renovate の対象指定と自動マージ許可は別設定。利用できない有料機能は有効化しない。
 2. Cloudflare Free の専用 Worker に、まず全拒否の入口だけを準備する。workers.dev に Worker 単位の Access を設定。Google のログインだけを使い、Allow は個別の2アドレスのみ。Bypass、別ルート、Preview URL、Workers Builds を無効にする。
-3. Worker の Variables and Secrets で ACCESS_AUD に当該アプリの Audience、HOUSEHOLD に次の形の JSON を Secret として保存する。実値を Git、ログ、チャットに残さない。
-
-```json
-[
-  { "email": "a@example.invalid", "name": "あおい" },
-  { "email": "b@example.invalid", "name": "はる" }
-]
-```
-
+3. Worker の ACCESS_AUD に対象アプリの Audience を設定する。ACCESS_ALLOWED_EMAILS_JSON は許可した2人のメールアドレスを文字列の配列にした JSON を Secret として指定する。表示名は初回利用時に本人が登録する。実値は Git、ログ、チャットに残さない。
 4. 本番配信を追加する前に、信頼済み main から Access を読み取り専用で監査する仕組みを用意し、PR・日次・配信前に照合する。監査用と対象 Worker 配信用の最小権限トークンを分離する。保護された main の最新 SHA のみを一度だけ配信し、検証済み bundle/worker.js と wrangler.jsonc の SHA-256 を確認。Wrangler の再バンドルを避け、初回 v1 の SQLite マイグレーションを適用する。
 5. 未認証と許可外の HTML・JS・CSS・API 拒否、両アカウントの同期、セッション切れと再ログイン、iPhone の復帰、Alarm を本番入口で検証する。異常時は入口を閉じ、データを保持して検証済みの互換 Worker に戻す。
 

@@ -35,8 +35,20 @@
           />
         </svg>
         <h1>共有買い物リスト</h1>
-        <button type="button" id="push" aria-pressed="false" hidden>通知</button>
       </header>
+      <div id="tools">
+        <button type="button" id="edit-name" aria-label="表示名を変更" hidden></button>
+        <button type="button" id="push" aria-pressed="false" hidden>通知</button>
+      </div>
+      <form id="profile" aria-label="プロフィール" hidden>
+        <label for="display">表示名（24文字まで）</label>
+        <input id="display" maxlength="24" autocomplete="off" required pattern=".*\S.*" placeholder="例：あおい">
+        <div id="name-error" role="alert"></div>
+        <div class="actions">
+          <button id="cancel" type="button">キャンセル</button>
+          <button id="save" type="submit">保存</button>
+        </div>
+      </form>
       <div id="push-status" role="status"></div>
       <div id="message" role="status">読み込み中…</div>
       <section hidden>
@@ -48,7 +60,7 @@
         <ul></ul>
       </section>
     </main>
-    <form aria-label="品物を追加">
+    <form id="add" aria-label="品物を追加" hidden>
       <fieldset disabled>
         <div class="item-input">
           <div class="name-row">

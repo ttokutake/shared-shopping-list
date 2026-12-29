@@ -9,15 +9,62 @@ import { localRuntime, members, testVapid } from "./runtime.mjs";
 const origin = "https://shopping.example.invalid";
 const api = `${origin}/api/list`;
 const headers = { "content-type": "application/json", origin };
+const profile = `${origin}/api/profile`;
+const userHeaders = (user) =>
+  user ? { ...headers, "x-test-user": user } : headers;
+async function enroll(mf, index = 0, user) {
+  const options = { headers: userHeaders(user) };
+  const result = await mf.dispatchFetch(profile, options);
+  assert.equal(result.status, 200);
+  const { owner, revision } = await result.json();
+  const res = await mf.dispatchFetch(profile, {
+    ...options,
+    method: "POST",
+    body: JSON.stringify({ owner, revision, name: members[index].name }),
+  });
+  assert.equal(res.status, 200);
+  return owner;
+}
+async function enrollPair(mf) {
+  return { a: await enroll(mf, 0, "a"), b: await enroll(mf, 1, "b") };
+}
 const forged = {
   "cf-access-jwt-assertion": "forged",
   "cf-access-authenticated-user-email": members[0].email,
 };
-test("direct bundle refuses forged credentials, unknown members and invalid configuration", async () => {
+test("direct bundle refuses forged credentials, missing user identifiers and invalid audience", async () => {
   for (const options of [
     {},
     { identity: { email: "other@example.invalid" } },
-    { identity: members[0], household: [members[0]] },
+    { identity: members[0], audience: "wrong" },
+    { identity: { ...members[0], user_uuid: "bad" } },
+    { identity: { ...members[0], email: "" } },
+    { identity: { ...members[0], email: "c@example.invalid" } },
+    ...[
+      null,
+      "",
+      "not JSON",
+      "{}",
+      "null",
+      "[]",
+      JSON.stringify([members[0].email]),
+      ...[
+        false,
+        {},
+        null,
+        "bad",
+        " ",
+        "x@",
+        "@example.invalid",
+        "b@bad..invalid",
+        "a@EXAMPLE.INVALID",
+        "*@example.invalid",
+        " b@example.invalid",
+        "b@example.invalid\n",
+      ].map((x) => JSON.stringify([members[0].email, x])),
+      JSON.stringify([...members.map((m) => m.email), "third@example.invalid"]),
+      JSON.stringify(members),
+    ].map((allowed) => ({ identity: members[0], allowed })),
   ]) {
     const mf = localRuntime(options);
     try {
@@ -25,6 +72,7 @@ test("direct bundle refuses forged credentials, unknown members and invalid conf
         origin,
         api,
         ...[
+          "/api/profile",
           "/api/push",
           "/sw.js",
           "/manifest.webmanifest",
@@ -45,6 +93,7 @@ test("direct bundle refuses forged credentials, unknown members and invalid conf
 test("workerd schedules the next real alarm, then physically deletes without HTTP traffic", async () => {
   const mf = localRuntime({ identity: members[0] });
   try {
+    const owner = await enroll(mf);
     const send = async (change) => {
       const response = await mf.dispatchFetch(
         api,
@@ -52,7 +101,7 @@ test("workerd schedules the next real alarm, then physically deletes without HTT
           ? {
               method: "POST",
               headers,
-              body: JSON.stringify({ ...change, owner: members[0].name }),
+              body: JSON.stringify({ ...change, owner }),
             }
           : {},
       );
@@ -134,12 +183,13 @@ test("a second identity sees persisted SQLite data after restarting workerd", as
   const id = crypto.randomUUID();
   const first = localRuntime({ identity: members[0], persist });
   try {
+    const owner = await enroll(first);
     const response = await first.dispatchFetch(api, {
       method: "POST",
       headers,
       body: JSON.stringify({
         kind: "add",
-        owner: members[0].name,
+        owner,
         id,
         issued: Date.now(),
         name: "たまご",
@@ -153,6 +203,7 @@ test("a second identity sees persisted SQLite data after restarting workerd", as
   }
   const second = localRuntime({ identity: members[1], persist });
   try {
+    await enroll(second, 1);
     const response = await second.dispatchFetch(api);
     const { items, viewer } = await response.json();
     assert.equal(viewer, members[1].name);
@@ -171,6 +222,7 @@ test("legacy required dates migrate on DO restart without losing rows or retry r
       "ShoppingList",
       { name: "household" },
     ];
+    const owner = await enroll(mf);
     const send = async (change) => {
       const res = await mf.dispatchFetch(
         api,
@@ -178,7 +230,7 @@ test("legacy required dates migrate on DO restart without losing rows or retry r
           ? {
               method: "POST",
               headers,
-              body: JSON.stringify({ ...change, owner: members[0].name }),
+              body: JSON.stringify({ ...change, owner }),
             }
           : {},
       );
@@ -200,10 +252,15 @@ test("legacy required dates migrate on DO restart without losing rows or retry r
     await send(rice);
     await send({ kind: "delete", id: removed.id, version: 0 });
     const previous = await send({ kind: "buy", id: milk.id, version: 0 });
+    for (const row of previous) row.author += "（旧）";
     const sql = await mf.unsafeGetDurableObjectStorage(...target);
     const retryRows = "SELECT * FROM additions ORDER BY id";
     const itemRows = "SELECT rowid,* FROM items ORDER BY rowid";
     const retries = await sql.exec(retryRows);
+    await sql.exec(
+      "UPDATE items SET author=?,author_account=NULL",
+      members[0].name,
+    );
     const saved = await sql.exec(itemRows);
     // Reproduce the stricter schema in this isolated test database.
     await sql.exec("ALTER TABLE items RENAME TO seed");
@@ -281,12 +338,13 @@ test("real DO only queues committed changes for partner devices and cleans expir
   const partner = receiver();
   const mf = pairedTest(vapid);
   try {
+    const owners = await enrollPair(mf);
     const post = async (user, path, body, status = 200) => {
       const r = await mf.dispatchFetch(origin + path, {
         method: "POST",
         headers: { ...headers, "x-test-user": user },
         body: JSON.stringify({
-          owner: members[user === "a" ? 0 : 1].name,
+          owner: owners[user],
           ...body,
         }),
       });
@@ -308,7 +366,7 @@ test("real DO only queues committed changes for partner devices and cleans expir
     await post(
       "a",
       "/api/push",
-      { action: "enable", subscription: a, owner: members[1].name },
+      { action: "enable", subscription: a, owner: owners.b },
       403,
     );
     await push("a", { ...a, keys: { ...a.keys, auth: "bad" } }, "enable", 400);
@@ -339,6 +397,9 @@ test("real DO only queues committed changes for partner devices and cleans expir
       );
     assert.deepEqual(await push("a", a), { enabled: true });
     assert.deepEqual(await push("b", b), { enabled: true });
+    await post("a", "/api/profile", { revision: 1, name: "改名" });
+    await post("b", "/api/profile", { revision: 1, name: "あおい" });
+    assert.deepEqual(await push("a", a, "status"), { enabled: true });
     await push("b", a, "enable", 409);
     await push("b", a, "disable", 409);
     await push("b", b);
@@ -418,6 +479,22 @@ test("real DO only queues committed changes for partner devices and cleans expir
 });
 
 function pairedTest(vapid) {
+  const identities = {
+    a: members[0],
+    b: members[1],
+    c: {
+      ...members[0],
+      email: "c@example.invalid",
+      user_uuid: "00000000-0000-4000-8000-000000000003",
+    },
+    reauth: { ...members[0], email: "A@EXAMPLE.INVALID" },
+    switched: { ...members[0], email: members[1].email },
+    recycled: {
+      ...members[0],
+      user_uuid: "00000000-0000-4000-8000-000000000004",
+    },
+  };
+
   return localRuntime({
     vapid,
     mockPush: true,
@@ -425,8 +502,9 @@ function pairedTest(vapid) {
  import worker from "./worker.js";
  export {ShoppingList} from "./mock.js";
  export default {fetch(req,env){
-   const email=req.headers.get("x-test-user")+"@example.invalid";
-   return worker.fetch(req,env,{access:{aud:"local",getIdentity:async()=>({email})}});
+   const user=req.headers.get("x-test-user");
+   const identity=${JSON.stringify(identities)}[user];
+   return worker.fetch(req,env,{access:{aud:"local",getIdentity:async()=>identity}});
  }};`,
   });
 }
@@ -438,12 +516,13 @@ test("workerd fails closed for mismatched VAPID keys while the list remains avai
   };
   const mf = pairedTest(vapid);
   try {
+    const owner = await enroll(mf, 0, "a");
     const user = { "x-test-user": "a" };
     const res = await mf.dispatchFetch(api, { headers: user });
     assert.equal(res.status, 200);
     assert.equal((await res.json()).pushKey, undefined);
     const input = {
-      owner: members[0].name,
+      owner,
       action: "enable",
       subscription: {
         endpoint: `https://web.push.apple.com/${crypto.randomUUID()}`,
@@ -473,12 +552,13 @@ test("FCM and Mozilla each receive one verifiable ciphertext for the other user'
   const vapid = testVapid(),
     mf = pairedTest(vapid);
   try {
+    const owners = await enrollPair(mf);
     const post = async (user, path, fields, expected = 200) => {
       const response = await mf.dispatchFetch(origin + path, {
         method: "POST",
         headers: { ...headers, "x-test-user": user },
         body: JSON.stringify({
-          owner: members[user === "a" ? 0 : 1].name,
+          owner: owners[user],
           ...fields,
         }),
       });
@@ -555,6 +635,367 @@ test("FCM and Mozilla each receive one verifiable ciphertext for the other user'
       ),
     );
     assert.equal((await db.exec("SELECT 1 FROM devices")).length, 2);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+function client(mf, user) {
+  return async (url, body, status = 200, extra = {}) => {
+    const res = await mf.dispatchFetch(url, {
+      headers: { ...userHeaders(user), ...extra },
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    });
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    const text = await res.text();
+    assert.doesNotMatch(
+      text,
+      /@example|user_uuid|00000000-0000-4000|uid:|author_account|endpoint|p256dh/,
+    );
+    return text ? JSON.parse(text) : null;
+  };
+}
+
+test("an Access-approved outsider cannot register first or race the two permitted accounts", async () => {
+  const mf = pairedTest(testVapid());
+  try {
+    const outsider = client(mf, "c");
+    for (const url of [origin, profile, api, `${origin}/sw.js`])
+      await outsider(url, null, 403, forged);
+    const clients = ["a", "b"].map((user) => client(mf, user));
+    const profiles = await Promise.all(clients.map((call) => call(profile)));
+    for (const p of profiles) assert.equal(p.viewer, null);
+    const first = { owner: profiles[0].owner, name: "誤登録", revision: 0 };
+    await outsider(profile, first, 403, forged);
+    await Promise.all([
+      outsider(profile, first, 403),
+      ...clients.map((call, i) =>
+        call(profile, {
+          owner: profiles[i].owner,
+          name: members[i].name,
+          revision: 0,
+        }),
+      ),
+    ]);
+    const db = await mf.unsafeGetDurableObjectStorage(
+      "shared-shopping-list",
+      "ShoppingList",
+      { name: "household" },
+    );
+    const rows = await db.exec("SELECT * FROM profiles");
+    assert.equal(rows.length, 2);
+    assert.doesNotMatch(JSON.stringify(rows), /@example|00000000-0000-4000/);
+    for (const user of ["c", "switched", "recycled"]) {
+      const deny = client(mf, user);
+      for (const url of [profile, api]) await deny(url, null, 403);
+      await deny(profile, { ...first, revision: 1 }, 403);
+      await deny(
+        api,
+        {
+          owner: first.owner,
+          kind: "add",
+          id: crypto.randomUUID(),
+          issued: Date.now(),
+          due: null,
+          name: "誤登録",
+        },
+        403,
+      );
+    }
+    assert.deepEqual((await clients[0](api)).items, []);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("allowlist order and case do not change ownership, but a replacement never acquires the previous household", async () => {
+  await mkdir("test-results", { recursive: true });
+  const persist = await mkdtemp(resolve("test-results/allowlist-"));
+  const identity = members[0];
+  const original = localRuntime({ identity, persist });
+  let owner;
+  try {
+    owner = await enroll(original);
+  } finally {
+    await original.dispose();
+  }
+  for (const [allowed, status] of [
+    [["B@EXAMPLE.INVALID", "a@example.invalid"], 200],
+    [["c@example.invalid", "a@example.invalid"], 403],
+    [["b@example.invalid", "c@example.invalid"], 403],
+    [members.map((m) => m.email), 200],
+  ]) {
+    const mf = localRuntime({
+      identity,
+      persist,
+      allowed: JSON.stringify(allowed),
+    });
+    try {
+      const response = await mf.dispatchFetch(api);
+      assert.equal(response.status, status);
+      if (status === 200) assert.equal((await response.json()).owner, owner);
+    } finally {
+      await mf.dispose();
+    }
+  }
+});
+
+test("profile edits are bound to verified UUIDs, versioned, private and reflected on previous purchases", async () => {
+  const mf = pairedTest(testVapid());
+  try {
+    const a = client(mf, "a"),
+      b = client(mf, "b"),
+      again = client(mf, "reauth");
+    const { owner } = await a(profile);
+    const first = { owner, name: "Ａｏ", revision: 0 };
+    const change = {
+      owner,
+      kind: "add",
+      id: crypto.randomUUID(),
+      issued: Date.now(),
+      due: null,
+      name: "パン",
+    };
+    const unregistered = await a(api, null, 428);
+    assert.deepEqual(unregistered, { owner, viewer: null, revision: 0 });
+    await a(api, change, 403);
+    const sub = {
+      owner,
+      action: "enable",
+      subscription: {
+        endpoint: `https://web.push.apple.com/${crypto.randomUUID()}`,
+        keys: receiver().keys,
+        expirationTime: null,
+      },
+    };
+    await a(`${origin}/api/push`, sub, 403);
+    for (const value of [
+      null,
+      ["x"],
+      1,
+      "",
+      " ",
+      "あ".repeat(25),
+      "a\nb",
+      "\u200b",
+      "a\u202eb",
+      "\ud800",
+      "test@example.invalid",
+    ])
+      await a(profile, { ...first, name: value }, 400);
+    for (const fields of [
+      { revision: -1 },
+      { revision: "0" },
+      { account: "b" },
+      { user_uuid: members[1].user_uuid },
+    ])
+      await a(profile, { ...first, ...fields }, 400);
+    for (const body of [null, first])
+      await a(profile, body, 403, { origin: "https://other.invalid" });
+    await a(profile, first, 403, { "content-type": "text/plain" });
+    await b(profile, first, 403);
+    await a(profile, first);
+    await again(profile, first);
+    assert.deepEqual(await again(profile), {
+      owner,
+      viewer: "Ao",
+      revision: 1,
+    });
+    const other = (await b(profile)).owner;
+    await b(profile, { owner: other, revision: 0, name: " ao " }, 409);
+    await b(profile, { owner: other, revision: 0, name: "別人" });
+    await a(profile, { owner: other, revision: 1, name: "偽名" }, 403);
+    await a(api, change);
+    await b(api, { owner: other, kind: "buy", id: change.id, version: 0 });
+    await a(`${origin}/api/push`, sub);
+    await again(profile, { owner, revision: 1, name: "雪" });
+    await a(profile, { owner, revision: 1, name: "上書き" }, 412);
+    await b(profile, { owner: other, revision: 1, name: "Ao" });
+    assert.deepEqual(
+      await again(`${origin}/api/push`, { ...sub, action: "status" }),
+      { enabled: true },
+    );
+    await b(`${origin}/api/push`, { ...sub, owner: other }, 409);
+    const { items } = await again(api, change);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].author, "雪");
+    assert.equal(items[0].version, 1);
+    assert.ok(items[0].bought);
+    assert.deepEqual((await b(api)).items, items);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("legacy email subscriptions and queued deliveries never transfer to a newly registered namesake", async () => {
+  const mf = pairedTest(testVapid());
+  try {
+    const a = client(mf, "a");
+    await a(profile);
+    const target = [
+      "shared-shopping-list",
+      "ShoppingList",
+      { name: "household" },
+    ];
+    const db = await mf.unsafeGetDurableObjectStorage(...target);
+    const endpoint = `https://web.push.apple.com/${crypto.randomUUID()}`;
+    const keys = receiver().keys;
+    await db.exec(
+      "INSERT INTO devices VALUES(?,?,?,?,?)",
+      endpoint,
+      "legacy-hash",
+      keys.p256dh,
+      keys.auth,
+      Date.now() + 600000,
+    );
+    await db.exec(
+      "INSERT INTO deliveries VALUES(?,?,?,?,?,?)",
+      crypto.randomUUID(),
+      endpoint,
+      "add",
+      Date.now() + 300000,
+      0,
+      Date.now(),
+    );
+    await mf.unsafeEvictDurableObject(...target);
+    const owners = await enrollPair(mf);
+    await a(
+      `${origin}/api/push`,
+      {
+        owner: owners.a,
+        action: "status",
+        subscription: { keys, endpoint, expirationTime: null },
+      },
+      409,
+    );
+    await client(mf, "b")(api, {
+      owner: owners.b,
+      kind: "add",
+      id: crypto.randomUUID(),
+      issued: Date.now(),
+      due: null,
+      name: "みそ",
+    });
+    const upgraded = await mf.unsafeGetDurableObjectStorage(...target);
+    assert.deepEqual(await upgraded.exec("SELECT account FROM devices"), [
+      { account: "legacy-hash" },
+    ]);
+    assert.deepEqual(await upgraded.exec("SELECT * FROM deliveries"), []);
+    assert.deepEqual(
+      await upgraded.exec("SELECT 1 FROM sqlite_master WHERE name='sent'"),
+      [],
+    );
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("two devices cannot overwrite each other's profile changes with a stale revision", async () => {
+  const mf = pairedTest(testVapid());
+  try {
+    const owner = await enroll(mf, 0, "a");
+    const requests = ["a", "reauth"].map((user, i) => ({
+      method: "POST",
+      headers: userHeaders(user),
+      body: JSON.stringify({ owner, name: ["春空", "秋空"][i], revision: 1 }),
+    }));
+    const results = await Promise.all(
+      requests.map((options) => mf.dispatchFetch(profile, options)),
+    );
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 412]);
+    const winner = requests[results.findIndex((r) => r.status === 200)];
+    const expected = JSON.parse(winner.body);
+    const current = client(mf, "a");
+    await current(profile, expected);
+    assert.deepEqual(await current(profile), {
+      owner,
+      viewer: expected.name,
+      revision: 2,
+    });
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("an unbound prototype profile needs confirmation by its original UUID", async () => {
+  const mf = pairedTest(testVapid());
+  try {
+    const owner = await enroll(mf, 0, "a");
+    const a = client(mf, "a");
+    const change = {
+      owner,
+      kind: "add",
+      id: crypto.randomUUID(),
+      name: "とうふ",
+      due: null,
+      issued: Date.now(),
+    };
+    await a(api, change);
+    const target = [
+      "shared-shopping-list",
+      "ShoppingList",
+      { name: "household" },
+    ];
+    const db = await mf.unsafeGetDurableObjectStorage(...target);
+    await db.exec("DROP INDEX profile_binding");
+    await db.exec("ALTER TABLE profiles DROP COLUMN binding");
+    await mf.unsafeEvictDurableObject(...target);
+    const setup = await a(api, null, 428);
+    assert.equal(setup.viewer, null);
+    await client(mf, "recycled")(profile, null, 403);
+    await a(profile, { owner, name: "しろ", revision: setup.revision });
+    await enroll(mf, 1, "b");
+    const rows = (await a(api, change)).items;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].author, "しろ");
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("alarm discards pending deliveries after a household mismatch", async () => {
+  const mf = pairedTest(testVapid());
+  try {
+    const { a: owner } = await enrollPair(mf);
+    const a = client(mf, "a");
+    const endpoint = `https://web.push.apple.com/${crypto.randomUUID()}`;
+    const device = {
+      owner,
+      action: "enable",
+      subscription: { endpoint, keys: receiver().keys, expirationTime: null },
+    };
+    await a(`${origin}/api/push`, device);
+    const db = await mf.unsafeGetDurableObjectStorage(
+      "shared-shopping-list",
+      "ShoppingList",
+      { name: "household" },
+    );
+    const due = Date.now() + 1500;
+    await db.exec(
+      "INSERT INTO deliveries VALUES(?,?,?,?,?,?)",
+      crypto.randomUUID(),
+      endpoint,
+      "add",
+      due + 60000,
+      0,
+      due,
+    );
+    await a(`${origin}/api/push`, { ...device, action: "status" });
+    await db.exec("UPDATE profiles SET binding='different' WHERE slot=2");
+    await a(api, null, 403);
+    await delay(Math.max(1, due - Date.now()));
+    for (
+      let i = 0;
+      i < 50 && (await db.exec("SELECT 1 FROM deliveries")).length;
+      i++
+    )
+      await delay(100);
+    assert.deepEqual(await db.exec("SELECT 1 FROM deliveries"), []);
+    assert.deepEqual(
+      await db.exec("SELECT 1 FROM sqlite_master WHERE name='sent'"),
+      [],
+    );
   } finally {
     await mf.dispose();
   }

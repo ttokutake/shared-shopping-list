@@ -21,7 +21,13 @@ export type Change =
       issued: number;
     }
   | { kind: "buy" | "undo" | "delete"; id: string; version: number };
-export type Snapshot = {
+export type ProfileChange = { name: string; revision: number };
+export type Profile = {
+  owner: string;
+  viewer: string | null;
+  revision: number;
+};
+export type Snapshot = Profile & {
   now: number;
   items: Item[];
   viewer: string;

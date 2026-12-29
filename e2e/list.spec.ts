@@ -1,5 +1,50 @@
 import { expect, test } from "@playwright/test";
 
+import { account } from "./accounts.ts";
+
+test("first visit requires a name, rename and account switching", async ({
+  page,
+  request,
+}, info) => {
+  await page.setExtraHTTPHeaders({ "x-test-user": "a" });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  const field = page.getByLabel("表示名（24文字まで）");
+  await expect(field).toBeVisible();
+  await expect(page.locator("#add")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("register.png") });
+  await field.fill("あおい");
+  await page.getByRole("button", { name: "登録" }).click();
+  const edit = page.getByRole("button", { name: "表示名を変更" });
+  await expect(edit).toContainText("あおい");
+  await account(request, "b");
+  await page.locator("#name").fill("牛乳");
+  await page.getByRole("button", { name: "追加", exact: true }).click();
+  await expect(page.locator("li")).toContainText("あおい");
+  await edit.click();
+  await field.fill("はる");
+  await page.locator("#save").click();
+  await expect(page.getByRole("alert")).toHaveText("この表示名は使用中です");
+  await field.fill("冬空");
+  await page.setViewportSize({ width: 320, height: 320 });
+  await page.locator("#save").click();
+  await expect(page.locator("li")).toContainText("冬空");
+  await page.reload();
+  await expect(edit).toContainText("冬空");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: info.outputPath("renamed.png") });
+  await page.locator("#name").fill("未送信の下書き");
+  await page.setExtraHTTPHeaders({ "x-test-user": "b" });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(edit).toContainText("はる");
+  await expect(page.locator("#name")).toHaveValue("");
+  await expect(page.locator("li")).toContainText("冬空");
+  page.on("dialog", (d) => d.accept());
+  await page.getByLabel("削除").click();
+  await expect(page.locator("li")).toHaveCount(0);
+  await account(request, "a");
+});
+
 test("all routes reject missing, wrong audience and forged identity", async ({
   request,
 }) => {
@@ -8,7 +53,7 @@ test("all routes reject missing, wrong audience and forged identity", async ({
   ).text();
   const assets = Array.from(html.matchAll(/"(\/assets\/[^"]+)"/g), (m) => m[1]);
   expect(assets.length).toBeGreaterThanOrEqual(2);
-  for (const path of ["/", ...assets, "/api/list"]) {
+  for (const path of ["/", ...assets, "/api/list", "/api/profile"]) {
     for (const user of ["", "expired", "outsider"]) {
       const response = await request.get(path, {
         headers: {
@@ -32,11 +77,15 @@ test("all routes reject missing, wrong audience and forged identity", async ({
 });
 test("two screens, lost response, purchase, undo and delete", async ({
   browser,
+  baseURL,
+  request,
 }, info) => {
+  await account(request, "a");
+  await account(request, "b");
   test.setTimeout(60000);
   const open = async (user: string, width: number) => {
     const page = await browser.newPage({
-      baseURL: "http://127.0.0.1:4297",
+      baseURL,
       viewport: { width, height: 844 },
       isMobile: width < 600,
       hasTouch: width < 600,
@@ -82,7 +131,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
   const due = b.getByLabel("いつまでに");
   await due.fill(await due.evaluate((input: HTMLInputElement) => input.min));
   await b.getByRole("button", { name: "追加", exact: true }).click();
-  await expect(b.getByText("はる")).toBeVisible();
+  await expect(b.locator("li").getByText("はる")).toBeVisible();
   await expect(due).toHaveValue("");
   await expect(b.locator("li").first()).toContainText("今日まで");
   await b
@@ -99,7 +148,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
     [b, "desktop"],
   ] as const) {
     const bounds = await p
-      .locator("form")
+      .locator("#add")
       .evaluate((el) => el.getBoundingClientRect().toJSON());
     const add = p.getByRole("button", { name: "追加", exact: true });
     await expect(add).toHaveCSS("width", "46px");
@@ -133,12 +182,14 @@ test("simultaneous changes, forged author and late retries", async ({
   request,
   baseURL,
 }) => {
+  const a = await account(request, "a"),
+    b = await account(request, "b");
   const send = async (user: string, body?: object) => {
     const headers = { "x-test-user": user, origin: String(baseURL) };
     const res = body
       ? await request.post("/api/list", {
           headers,
-          data: { owner: user === "a" ? "あおい" : "はる", ...body },
+          data: { owner: user === "a" ? a : b, ...body },
         })
       : await request.get("/api/list", { headers });
     expect(res.status()).toBe(200);
@@ -157,13 +208,13 @@ test("simultaneous changes, forged author and late retries", async ({
   for (const message of [null, 42, false, {}, [], "文".repeat(201)]) {
     const response = await request.post("/api/list", {
       headers: { "x-test-user": "a", origin: String(baseURL) },
-      data: { ...first, owner: "あおい", message },
+      data: { ...first, owner: a, message },
     });
     expect(response.status()).toBe(400);
   }
   const forged = await request.post("/api/list", {
     headers: { "x-test-user": "a", origin: String(baseURL) },
-    data: { ...first, owner: "はる" },
+    data: { ...first, owner: b },
   });
   expect(forged.status()).toBe(403);
   await Promise.all([
@@ -206,6 +257,8 @@ test("screen follows server time, stops in background and rechecks Access", asyn
       json: {
         now,
         viewer: "あおい",
+        owner: "synthetic",
+        revision: 1,
         items: [
           {
             id: "a",
@@ -252,7 +305,9 @@ test("screen follows server time, stops in background and rechecks Access", asyn
 
 test("choose and clear a date, then add without a deadline", async ({
   page,
+  request,
 }, info) => {
+  await account(request, "a");
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/");
@@ -294,10 +349,11 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
     locale: "ja-JP",
     extraHTTPHeaders: { "x-test-user": "a" },
   });
+  const owner = await account(request, "a");
   const send = async (change: object) => {
     const response = await request.post("/api/list", {
       headers: { "x-test-user": "a", origin: String(baseURL) },
-      data: { ...change, owner: "あおい" },
+      data: { ...change, owner },
     });
     expect(response.status()).toBe(200);
   };
@@ -394,6 +450,8 @@ test("on resume, hide purchases at 168 hours and keep newer purchases", async ({
       json: {
         now,
         viewer: "あおい",
+        owner: "synthetic",
+        revision: 1,
         items: [7, 2].map((days) => ({
           name: days === 7 ? "米" : "パン",
           id: String(days),
@@ -421,7 +479,9 @@ test("on resume, hide purchases at 168 hours and keep newer purchases", async ({
 
 test("optional message preserves plain text and fits narrow screens", async ({
   page,
+  request,
 }, info) => {
+  await account(request, "a");
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/");

@@ -3,15 +3,24 @@ import { readFileSync } from "node:fs";
 import { Miniflare } from "miniflare";
 
 export const members = [
-  { email: "a@example.invalid", name: "あおい" },
-  { email: "b@example.invalid", name: "はる" },
+  {
+    user_uuid: "00000000-0000-4000-8000-000000000001",
+    email: "a@example.invalid",
+    name: "あおい",
+  },
+  {
+    user_uuid: "00000000-0000-4000-8000-000000000002",
+    email: "b@example.invalid",
+    name: "はる",
+  },
 ];
 export function localRuntime({
   port = 0,
   entry,
   identity,
   persist,
-  household = members,
+  audience = "local",
+  allowed = JSON.stringify(members.map((m) => m.email)),
   mockPush = false,
   vapid = mockPush ? testVapid() : undefined,
 } = {}) {
@@ -56,8 +65,12 @@ export function localRuntime({
                   ]),
                 )
               : {}),
-            HOUSEHOLD: { type: "text", value: JSON.stringify(household) },
-            ACCESS_AUD: { type: "text", value: "local" },
+            ...(allowed === null
+              ? {}
+              : {
+                  ACCESS_ALLOWED_EMAILS_JSON: { type: "text", value: allowed },
+                }),
+            ACCESS_AUD: { type: "text", value: audience },
             [name]: {
               type: "durable-object",
               worker: config.name,
