@@ -10,13 +10,16 @@ import {
 } from "./model.ts";
 
 import { configurePush } from "./notifications.ts";
-import { enablePull } from "./pull.ts";
 
 // iOS can pan and shrink the visual viewport without resizing the layout viewport.
 const viewport = window.visualViewport;
 if (viewport) {
   const fitScreen = () => {
     const style = document.documentElement.style;
+    document.documentElement.classList.toggle(
+      "compact",
+      viewport.scale === 1 && viewport.height < 400,
+    );
     if (viewport.scale !== 1) {
       style.removeProperty("--viewport-height");
       style.removeProperty("--viewport-top");
@@ -36,6 +39,11 @@ function required<T extends Element>(value: T | null) {
   return value;
 }
 const form = required(document.querySelector<HTMLFormElement>("#add"));
+// Keep focused list controls above the sticky form as its height changes.
+const listPane = required(document.querySelector("main"));
+new ResizeObserver(() => {
+  listPane.style.setProperty("--form-height", `${form.offsetHeight}px`);
+}).observe(form, { box: "border-box" });
 const fields = required(document.querySelector("fieldset"));
 const title = required(document.querySelector<HTMLInputElement>("#name"));
 const due = required(document.querySelector<HTMLInputElement>("#due"));
@@ -294,28 +302,8 @@ form.onsubmit = (e) => {
   });
 };
 let refreshRequested = false;
-enablePull(
-  required(document.querySelector("main")),
-  required(document.querySelector<HTMLElement>("#pull")),
-  () =>
-    Boolean(
-      data &&
-        author &&
-        !active &&
-        !pending &&
-        !nameDialog.open &&
-        !document.querySelector("#push:disabled") &&
-        !form.contains(document.activeElement),
-    ),
-  () => Boolean(title.value || due.value),
-);
 async function sync() {
   clearTimeout(poll);
-  if (document.body.inert) {
-    // A cancelled navigation must not permanently stop background updates.
-    poll = window.setTimeout(sync, 10000);
-    return;
-  }
   refreshRequested = false;
   active?.abort();
   if (document.hidden) return;
