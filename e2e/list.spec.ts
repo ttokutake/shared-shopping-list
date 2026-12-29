@@ -148,6 +148,11 @@ test("long names fit, sync across tabs and stay local to the browser", async ({
     if (!heading || !button) throw Error("Missing header");
     expect(button.x).toBeGreaterThan(heading.x + heading.width);
     expect(button.x + button.width).toBeLessThanOrEqual(width - 16);
+    const paneTop = await page
+      .locator("main")
+      .evaluate((el) => el.getBoundingClientRect().top);
+    expect(button.y - paneTop).toBeGreaterThanOrEqual(6);
+    expect(button.y - paneTop).toBeLessThanOrEqual(8);
     expect(button.y).toBeLessThanOrEqual(heading.y);
     expect(button.height).toBeGreaterThanOrEqual(44);
     expect(
@@ -256,7 +261,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
   const a = await open("a", 390);
   const b = await open("b", 1280);
   await expect(a.getByLabel("いつまでに")).toHaveValue("");
-  await expect(a.getByText("いつでも", { exact: true })).toBeVisible();
+  await expect(a.getByText("いつでもOK", { exact: true })).toBeVisible();
   await a.route("**/api/list", async (route) => {
     if (route.request().method() === "GET") return route.continue();
     await route.fetch();
@@ -281,7 +286,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
   await a.getByText("再試行").click();
   await expect(a.locator("li")).toHaveCount(1);
   await expect(b.getByText("あおい")).toBeVisible({ timeout: 24000 });
-  await expect(b.locator("li")).toContainText("いつでも");
+  await expect(b.locator("li")).toContainText("いつでもOK");
   await expect(b.locator(".note")).toBeHidden();
   await b.fill("#name", "りんご");
   const due = b.getByLabel("いつまでに");
@@ -289,7 +294,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
   await b.getByRole("button", { name: "追加", exact: true }).click();
   await expect(b.locator("li").getByText("はる")).toBeVisible();
   await expect(due).toHaveValue("");
-  await expect(due).toHaveAccessibleDescription("いつでも");
+  await expect(due).toHaveAccessibleDescription("いつでもOK");
   await expect(b.locator("li").first()).toContainText("今日まで");
   await b
     .locator("li")
@@ -472,11 +477,13 @@ test("choose and clear a date, then add without a deadline", async ({
   await page.setViewportSize({ width: 320, height: 640 });
   await start(page);
   const picker = page.getByLabel("いつまでに");
-  const clear = page.getByRole("button", { name: "期限をいつでもに戻す" });
+  const clear = page.getByRole("button", {
+    name: "期限を「いつでもOK」に戻す",
+  });
   await expect(picker).toBeEnabled();
   await expect(picker).toHaveAttribute("type", "date");
   await expect(picker).toHaveValue("");
-  await expect(picker).toHaveAccessibleDescription("いつでも");
+  await expect(picker).toHaveAccessibleDescription("いつでもOK");
   await expect(clear).toBeHidden();
   await page.getByLabel("品名").fill("パン");
   await picker.fill("2099-12-31");
@@ -487,13 +494,13 @@ test("choose and clear a date, then add without a deadline", async ({
   await page.screenshot({ path: info.outputPath("selected.png") });
   await clear.click();
   await expect(picker).toHaveValue("");
-  await expect(picker).toHaveAccessibleDescription("いつでも");
-  await expect(page.getByText("いつでも", { exact: true })).toBeVisible();
+  await expect(picker).toHaveAccessibleDescription("いつでもOK");
+  await expect(page.getByText("いつでもOK", { exact: true })).toBeVisible();
   await expect(clear).toBeHidden();
   await page.getByRole("button", { name: "追加", exact: true }).click();
-  await expect(page.locator("li")).toContainText("いつでも");
+  await expect(page.locator("li")).toContainText("いつでもOK");
   await page.reload();
-  await expect(page.locator("li")).toContainText("いつでも");
+  await expect(page.locator("li")).toContainText("いつでもOK");
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByLabel("削除").click();
   await expect(page.locator("li")).toHaveCount(0);
@@ -556,6 +563,17 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
     ).toBe(true);
   };
   await fits(844 - 12);
+  const spacing = await pane.evaluate((el) => {
+    const header = el.querySelector("header");
+    const heading = el.querySelector("section h2");
+    if (!header || !heading) throw Error("Missing list heading");
+    return (
+      heading.getBoundingClientRect().top -
+      header.getBoundingClientRect().bottom
+    );
+  });
+  expect(spacing).toBeGreaterThanOrEqual(8);
+  expect(spacing).toBeLessThanOrEqual(12);
   await pane.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });
