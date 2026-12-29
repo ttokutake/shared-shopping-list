@@ -7,36 +7,51 @@ test.use({
   extraHTTPHeaders: { "x-test-user": "a" },
 });
 
-test("the name is plain text and only Change opens the editor", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 320, height: 568 });
-  await start(page);
-  const viewer = page.locator("#viewer");
-  const edit = page.getByRole("button", { name: "表示名を変更" });
-  const dialog = page.getByRole("dialog");
-  await expect(edit).toHaveText("変更");
-  await expect(edit).toHaveAccessibleDescription("あおい");
-  await viewer.click();
-  await viewer.tap();
-  expect(
-    await viewer.evaluate((el) => {
-      el.focus();
-      return (
-        el.tabIndex === -1 &&
-        document.activeElement !== el &&
-        !el.closest('button, a, [role="button"]')
-      );
-    }),
-  ).toBe(true);
-  await expect(dialog).toBeHidden();
-  await edit.tap();
-  await expect(dialog).toHaveAccessibleName("表示名の変更");
-  await page.keyboard.press("Escape");
-  await expect(edit).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.locator("#display")).toBeFocused();
-});
+for (const unavailable of ["unsupported", "unconfigured"]) {
+  test(`name change without notifications (${unavailable})`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    if (unavailable === "unsupported") {
+      await page.addInitScript(() => {
+        Reflect.deleteProperty(window, "PushManager");
+      });
+    } else {
+      await page.route("**/api/list", async (route) => {
+        const response = await route.fetch();
+        const list = await response.json();
+        delete list.pushKey;
+        await route.fulfill({ response, json: list });
+      });
+    }
+    const calls: string[] = [];
+    page.on("request", (r) => {
+      const path = new URL(r.url()).pathname;
+      if (path.startsWith("/api/") || path === "/sw.js") calls.push(path);
+    });
+    await start(page);
+    const edit = page.getByRole("button", { name: "名前変更", exact: true });
+    const dialog = page.getByRole("dialog");
+    await expect(page.locator("header")).not.toContainText("あおい");
+    await expect(page.locator("#push")).toBeHidden();
+    await expect(edit).toHaveText("名前変更");
+    await page.screenshot({ path: info.outputPath("no-push.png") });
+    await edit.tap();
+    await expect(dialog).toHaveAccessibleName("名前変更");
+    await expect(dialog.getByRole("heading")).toHaveText("名前変更");
+    await expect(page.locator("#display")).toHaveValue("あおい");
+    await page.keyboard.press("Escape");
+    await expect(edit).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#display")).toBeFocused();
+    await page.locator("#display").fill("冬空");
+    await page.locator("#save").click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("header")).not.toContainText("冬空");
+    await expect(page.locator("#push")).toBeHidden();
+    expect(calls).toEqual(["/api/list"]);
+  });
+}
 
 test("delete dialog cancels safely, respects remote changes and submits once", async ({
   page,

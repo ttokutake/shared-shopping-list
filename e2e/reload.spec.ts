@@ -63,7 +63,9 @@ for (const width of [320, 390]) {
     expect(documentLoad?.headers()["cache-control"]).toBe("private, no-store");
     expect((await list).status()).toBe(200);
     await expect(page).toHaveTitle("共有買い物リスト");
-    await expect(page.locator("#viewer")).toHaveText("あおい");
+    await page.getByRole("button", { name: "名前変更" }).click();
+    await expect(page.locator("#display")).toHaveValue("あおい");
+    await page.keyboard.press("Escape");
     await expect(page.locator("#date-value")).toHaveText("いつでもOK");
     expect(
       await page.evaluate(

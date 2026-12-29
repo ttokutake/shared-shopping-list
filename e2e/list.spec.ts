@@ -62,14 +62,14 @@ test("first visit requires a name, rename and account switching", async ({
   expect((await online).status()).toBe(200);
   await expect(field).toHaveValue("あおい");
   await page.getByRole("button", { name: "登録" }).click();
-  const edit = page.getByRole("button", { name: "表示名を変更" });
-  await expect(page.locator("#viewer")).toHaveText("あおい");
+  const edit = page.getByRole("button", { name: "名前変更" });
+  await expect(edit).toBeVisible();
   expect(calls).toEqual([...Array(4).fill("GET /api/list")]);
   await page.locator("#name").fill("牛乳");
   await page.getByRole("button", { name: "追加", exact: true }).click();
   await expect(page.locator("li")).toContainText("あおい");
   await edit.click();
-  await expect(dialog).toHaveAccessibleName("表示名の変更");
+  await expect(dialog).toHaveAccessibleName("名前変更");
   await page.locator("#name").evaluate((el) => el.focus());
   await expect(field).toBeFocused();
   await page.screenshot({ path: info.outputPath("rename-dialog.png") });
@@ -92,11 +92,12 @@ test("first visit requires a name, rename and account switching", async ({
   await page.locator("#save").click();
   await expect(page.locator("li")).toContainText("あおい");
   await page.reload();
-  await expect(page.locator("#viewer")).toHaveText("冬空");
+  await expect(edit).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: info.outputPath("renamed.png") });
   await page.locator("#name").fill("未送信の下書き");
   await edit.click();
+  await expect(field).toHaveValue("冬空");
   await field.fill("別の下書き");
   await page.setExtraHTTPHeaders({ "x-test-user": "b" });
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -104,14 +105,16 @@ test("first visit requires a name, rename and account switching", async ({
   await expect(field).toHaveValue("");
   await field.fill("はる");
   await page.locator("#save").click();
-  await expect(page.locator("#viewer")).toHaveText("はる");
+  await edit.click();
+  await expect(field).toHaveValue("はる");
+  await page.locator("#cancel").click();
   await expect(dialog).toBeHidden();
   await expect(field).toHaveValue("");
   await expect(page.locator("#name")).toHaveValue("");
   await expect(page.locator("li")).toContainText("あおい");
   await page.setExtraHTTPHeaders({ "x-test-user": "a" });
   await page.reload();
-  await expect(page.locator("#viewer")).toHaveText("冬空");
+  await expect(edit).toBeVisible();
   await page.locator("#name").fill("チーズ");
   await page.locator("#add button[type=submit]").click();
   await expect(page.locator("li").last()).toContainText("冬空");
@@ -127,7 +130,7 @@ test("first visit requires a name, rename and account switching", async ({
   await expect(page.locator("li")).toHaveCount(0);
 });
 
-test("long names fit, sync across tabs and stay local to the browser", async ({
+test("long names stay out of the header, sync across tabs and stay local to the browser", async ({
   page,
   browser,
   baseURL,
@@ -141,7 +144,7 @@ test("long names fit, sync across tabs and stay local to the browser", async ({
   await edit.click();
   await field.fill(name);
   await page.locator("#save").click();
-  await expect(edit).toHaveAccessibleDescription(name);
+  await expect(page.locator("header")).not.toContainText(name);
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 640 });
     const heading = await page.locator("h1").boundingBox();
@@ -156,13 +159,7 @@ test("long names fit, sync across tabs and stay local to the browser", async ({
     expect(button.y - paneTop).toBeLessThanOrEqual(8);
     expect(button.y).toBeLessThanOrEqual(heading.y);
     expect(button.height).toBeGreaterThanOrEqual(44);
-    expect(
-      await page
-        .locator("#viewer")
-        .evaluate(
-          (el) => el.clientWidth > 0 && el.clientWidth < el.scrollWidth,
-        ),
-    ).toBe(true);
+    expect(button.width).toBeGreaterThanOrEqual(44);
     await page.screenshot({ path: info.outputPath(`long-${width}.png`) });
   }
   await edit.click();
@@ -170,12 +167,14 @@ test("long names fit, sync across tabs and stay local to the browser", async ({
   const second = await page.context().newPage();
   await second.setExtraHTTPHeaders({ "x-test-user": "a" });
   await second.goto("/");
-  await expect(second.locator("#viewer")).toHaveText(name);
   await second.locator("#edit-name").click();
+  await expect(second.locator("#display")).toHaveValue(name);
   await second.locator("#display").fill("夏空");
   await second.locator("#save").click();
   await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(page.locator("#viewer")).toHaveText("夏空");
+  await edit.click();
+  await expect(field).toHaveValue("夏空");
+  await page.locator("#cancel").click();
   const other = await browser.newPage({
     baseURL,
     extraHTTPHeaders: { "x-test-user": "a" },
@@ -186,7 +185,9 @@ test("long names fit, sync across tabs and stay local to the browser", async ({
   await other.close();
   await second.close();
   await page.reload();
-  await expect(page.locator("#viewer")).toHaveText("夏空");
+  await edit.click();
+  await expect(field).toHaveValue("夏空");
+  await page.locator("#cancel").click();
 });
 
 test("storage failures keep the local draft and never send names", async ({

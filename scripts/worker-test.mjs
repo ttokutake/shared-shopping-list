@@ -453,24 +453,29 @@ test("real DO only queues committed changes for partner devices and cleans expir
       }
       assert.fail("mock delivery timed out");
     };
-    await waitFor(3);
+    await waitFor(4);
     const sent = async () =>
       (await db.exec("SELECT * FROM sent ORDER BY rowid")).map((r) =>
         partner.read(r, vapid, "https://web.push.apple.com"),
       );
     const log = await sent();
-    assert.deepEqual(log.map((r) => r.kind).sort(), ["add", "buy", "delete"]);
+    assert.deepEqual(log.map((r) => r.kind).sort(), [
+      "add",
+      "add",
+      "buy",
+      "delete",
+    ]);
     for (const row of log)
       assert.deepEqual(Object.keys(row).sort(), ["id", "kind", "status"]);
-    assert.equal(new Set(log.map((r) => r.id)).size, 3);
+    assert.equal(new Set(log.map((r) => r.id)).size, 4);
     assert.deepEqual(await push("b", b, "disable"), { enabled: false });
     await push("b", device("retry"));
     await push("b", device("gone"));
     await push("b", device("missing"));
     const extra = { ...add, id: crypto.randomUUID(), issued: Date.now() };
     await send(extra);
-    await waitFor(7);
-    const attempts = (await sent()).slice(3);
+    await waitFor(8);
+    const attempts = (await sent()).slice(4);
     assert.deepEqual(
       attempts.map((x) => x.status).sort(),
       [201, 404, 410, 503],
@@ -479,15 +484,17 @@ test("real DO only queues committed changes for partner devices and cleans expir
     assert.equal((await db.exec("SELECT 1 FROM devices")).length, 2);
     assert.deepEqual(await db.exec("SELECT 1 FROM deliveries"), []);
     await send({ kind: "buy", id: extra.id, version: 0 });
-    await waitFor(8);
+    await waitFor(9);
     await db.exec(
       "UPDATE items SET bought=? WHERE id=?",
       Date.now() - 7 * 86400000,
       extra.id,
     );
+    const expired = await send({ kind: "undo", id: extra.id, version: 1 });
+    assert.deepEqual(expired.items, []);
     await send({ kind: "delete", id: extra.id, version: 1 });
     assert.deepEqual(await db.exec("SELECT 1 FROM deliveries"), []);
-    assert.equal((await sent()).length, 8);
+    assert.equal((await sent()).length, 9);
   } finally {
     await mf.dispose();
   }
@@ -563,7 +570,7 @@ test("workerd fails closed for mismatched VAPID keys while the list remains avai
   }
 });
 
-test("FCM and Mozilla each receive one verifiable ciphertext for the other user's action", async () => {
+test("FCM and Mozilla each receive one purchase and one return to the list, never self or stale changes", async () => {
   const vapid = testVapid(),
     mf = pairedTest(vapid);
   try {
@@ -620,11 +627,30 @@ test("FCM and Mozilla each receive one verifiable ciphertext for the other user'
       due: null,
     };
     await post("a", "/api/list", add);
-    const purchase = { kind: "buy", version: 0, id: add.id };
+    // Both of the actor's devices must stay silent.
+    for (const device of devices)
+      await post("b", "/api/push", {
+        action: "enable",
+        subscription: {
+          ...device,
+          endpoint: `${device.endpoint}-b`,
+          keys: receiver().keys,
+        },
+      });
+    const send = (kind, version) =>
+      post("b", "/api/list", { kind, version, id: add.id });
+    await Promise.all([send("buy", 0), send("buy", 0)]);
     await Promise.all([
-      post("b", "/api/list", purchase),
-      post("b", "/api/list", purchase),
+      send("undo", 1),
+      send("undo", 1),
+      post("a", "/api/list", { kind: "delete", version: 0, id: add.id }),
     ]);
+    await send("undo", 1); // Replayed from an older tab.
+    await send("buy", 0);
+    const snapshot = await send("undo", 2); // Already unpurchased.
+    assert.equal(snapshot.items.length, 1);
+    assert.equal(snapshot.items[0].version, 2);
+    assert.equal(snapshot.items[0].bought, null);
     const db = await mf.unsafeGetDurableObjectStorage(
       "shared-shopping-list",
       "ShoppingList",
@@ -635,22 +661,29 @@ test("FCM and Mozilla each receive one verifiable ciphertext for the other user'
       await delay(100);
     }
     const delivered = await db.exec("SELECT * FROM sent ORDER BY rowid");
-    assert.equal(delivered.length, 2);
-    const [one, two] = delivered.map((row) => {
+    assert.deepEqual(await db.exec("SELECT 1 FROM deliveries"), []);
+    assert.equal(delivered.length, 4);
+    const received = delivered.map((row) => {
       const token = JSON.parse(row.headers).Authorization.split(".")[1];
       const aud = JSON.parse(Buffer.from(token, "base64url")).aud;
-      return aud === "https://fcm.googleapis.com"
-        ? fcm.read(row, vapid, "https://fcm.googleapis.com")
-        : moz.read(row, vapid, "https://updates.push.services.mozilla.com");
+      const event =
+        aud === "https://fcm.googleapis.com"
+          ? fcm.read(row, vapid, "https://fcm.googleapis.com")
+          : moz.read(row, vapid, "https://updates.push.services.mozilla.com");
+      return { aud, event, payload: Buffer.from(row.payload) };
     });
-    assert.equal(one.kind, "buy");
-    assert.deepEqual(two, one);
-    assert.ok(
-      !Buffer.from(delivered[0].payload).equals(
-        Buffer.from(delivered[1].payload),
-      ),
-    );
-    assert.equal((await db.exec("SELECT 1 FROM devices")).length, 2);
+    // The undo is a new add notification, not a second item or a new wire format.
+    for (const kind of ["buy", "add"]) {
+      const pair = received.filter(({ event }) => event.kind === kind);
+      assert.equal(pair.length, 2);
+      const [one, two] = pair;
+      assert.notEqual(one.aud, two.aud);
+      assert.deepEqual(one.event, two.event);
+      assert.equal(one.event.status, 201);
+      assert.ok(!one.payload.equals(two.payload));
+    }
+    assert.equal(new Set(received.map(({ event }) => event.id)).size, 2);
+    assert.equal((await db.exec("SELECT 1 FROM devices")).length, 4);
   } finally {
     await mf.dispose();
   }

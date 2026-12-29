@@ -81,7 +81,6 @@ const nameDialog = required(
   document.querySelector<HTMLDialogElement>("#name-dialog"),
 );
 const profileTitle = required(document.querySelector("#profile-title"));
-const viewer = required(document.querySelector("#viewer"));
 const editor = required(document.querySelector<HTMLFormElement>("#profile"));
 const displayName = required(
   document.querySelector<HTMLInputElement>("#display"),
@@ -103,7 +102,7 @@ function closeEditor() {
 }
 function edit() {
   if (!data || pending || nameDialog.open || deleteDialog.open) return;
-  profileTitle.textContent = author ? "表示名の変更" : "表示名の登録";
+  profileTitle.textContent = author ? "名前変更" : "表示名の登録";
   displayName.value =
     author ??
     (registrationDraft?.owner === data.owner ? registrationDraft.name : "");
@@ -171,7 +170,6 @@ for (const dialog of [nameDialog, deleteDialog]) {
 function showList() {
   if (!data || !author) return;
   form.hidden = editName.hidden = false;
-  viewer.textContent = author;
   void configurePush(data.owner, data.pushKey);
   draw();
 }
@@ -183,7 +181,6 @@ function loadName() {
     author = undefined;
   }
   if (!author) {
-    viewer.textContent = "";
     editName.hidden = form.hidden = true;
     edit();
     return;
@@ -288,7 +285,6 @@ function clear() {
   data = undefined;
   author = undefined;
   closeEditor();
-  viewer.textContent = "";
   editName.hidden = form.hidden = true;
   for (const section of sections) {
     section.hidden = true;

@@ -1,7 +1,7 @@
 // No fetch handler or cache. Navigation and every API request go through Access.
 const bodies = new Map([
   ["add", "品物が追加されました"],
-  ["buy", "品物が購入されました"],
+  ["buy", "品物が購入済みになりました"],
   ["delete", "品物が削除されました"],
 ]);
 self.addEventListener("push", (event) => {
