@@ -309,7 +309,7 @@ test("two screens, lost response, purchase, undo and delete", async ({
     [b, "desktop"],
   ] as const) {
     const bounds = await p
-      .locator("#add")
+      .locator("#add fieldset")
       .evaluate((el) => el.getBoundingClientRect().toJSON());
     const add = p.getByRole("button", { name: "追加", exact: true });
     await expect(add).toHaveCSS("width", "46px");
@@ -544,7 +544,7 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   await start(page);
   await expect(page.locator("li")).toHaveCount(items.length);
   const pane = page.getByRole("main", { name: "買い物リスト" });
-  const form = page.getByRole("form");
+  const form = page.getByRole("form").locator("fieldset");
   const name = page.getByLabel("品名");
   const add = form.getByRole("button", { name: "追加", exact: true });
   const last = page.getByRole("button", { name: "取り消す" });
@@ -574,9 +574,42 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   });
   expect(spacing).toBeGreaterThanOrEqual(8);
   expect(spacing).toBeLessThanOrEqual(12);
-  await pane.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
+  await last.focus();
+  await expect
+    .poll(() =>
+      last.evaluate((el) => {
+        const add = document.querySelector("#add");
+        return (
+          add &&
+          el.getBoundingClientRect().bottom <= add.getBoundingClientRect().top
+        );
+      }),
+    )
+    .toBe(true);
+  const scrollToEnd = async () => {
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(0);
+    expect(await pane.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const rows = document.querySelectorAll("li");
+          const last = rows[rows.length - 1];
+          const add = document.querySelector("#add");
+          return (
+            add &&
+            last.getBoundingClientRect().bottom <=
+              add.getBoundingClientRect().top
+          );
+        }),
+      )
+      .toBe(true);
+  };
+  await scrollToEnd();
   await expect(last).toBeInViewport({ ratio: 1 });
   await fits(844 - 12);
   await page.screenshot({ path: info.outputPath("end.png") });
@@ -586,13 +619,11 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   await name.fill("味噌");
   await page.setViewportSize({ width: 320, height: 280 });
   await fits(280 - 12);
-  await pane.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
+  await scrollToEnd();
   await expect(pane.locator("li").last()).toBeInViewport({ ratio: 1 });
-  expect(await pane.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(
-    96,
-  );
+  expect(
+    await form.evaluate((el) => el.getBoundingClientRect().top),
+  ).toBeGreaterThanOrEqual(96);
   await expect(add).toHaveCSS("width", "46px");
   await expect(add).toHaveCSS("height", "46px");
   await expect(name).toHaveCSS("width", "256px");
@@ -616,9 +647,10 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   await expect(name).toBeFocused();
   await expect(name).toHaveValue("味噌");
   await fits(85 + 340 - 34);
-  expect(await pane.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(
-    134,
-  );
+  await scrollToEnd();
+  expect(
+    await form.evaluate((el) => el.getBoundingClientRect().top - 85),
+  ).toBeGreaterThanOrEqual(134);
   expect(
     await name.evaluate((el) => el.getBoundingClientRect().top),
   ).toBeGreaterThanOrEqual(85);

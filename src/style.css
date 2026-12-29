@@ -1,8 +1,8 @@
 :root {
-  overscroll-behavior-y: none;
   font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
   color: #20372e;
-  background: #f6f7f2;
+  --page: #f6f7f2;
+  background: var(--page);
   --green: #10634d;
   --muted: #617269;
   --line: #dce3dd;
@@ -20,29 +20,11 @@ fieldset {
   padding: 0;
 }
 body {
-  position: fixed;
-  inset: var(--viewport-top, 0px) 0 auto;
-  height: var(--viewport-height, 100dvh);
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 12px;
-  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right))
-    max(12px, var(--bottom-inset)) max(16px, env(safe-area-inset-left));
-  container-type: size;
-}
-#pull {
-  position: absolute;
-  top: calc(env(safe-area-inset-top) + 8px);
-  justify-self: center;
-  z-index: 1;
-  pointer-events: none;
-  border-radius: 16px;
-  background: var(--green);
-  color: white;
-  font-size: 14px;
-}
-#pull:not(:empty) {
-  padding: 6px 14px;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0
+    max(16px, env(safe-area-inset-left));
 }
 .list-pane,
 #add {
@@ -50,14 +32,23 @@ body {
   margin-inline: auto;
 }
 .list-pane {
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
   padding: clamp(20px, 5vh, 56px) 0 4px;
-  scroll-padding-block: 8px;
 }
+:where(.list-pane) button {
+  scroll-margin-bottom: calc(var(--form-height, 0px) + 6px);
+}
+/* Keep the form in the page flow so the last row can scroll above it.
+   Safari can shrink and pan only the visual viewport for the keyboard. */
 #add {
-  max-height: 100%;
-  overflow-y: auto;
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  background: var(--page);
+  padding-top: 12px;
+  padding-bottom: calc(
+    max(12px, var(--bottom-inset)) +
+    max(0px, 100dvh - var(--viewport-height, 100dvh) - var(--viewport-top, 0px))
+  );
 }
 li,
 small,
@@ -81,7 +72,7 @@ h1 {
   font-size: clamp(18px, 5.5vw, 28px);
   letter-spacing: 0.03em;
 }
-#add,
+fieldset,
 ul {
   border: 1px solid var(--line);
   background: white;
@@ -89,7 +80,13 @@ ul {
   box-shadow: 0 3px 8px #23412b05;
 }
 fieldset {
-  border: none;
+  max-height: calc(
+    var(--viewport-height, 100dvh) -
+    env(safe-area-inset-top) -
+    max(12px, var(--bottom-inset)) -
+    12px
+  );
+  overflow-y: auto;
   display: grid;
   grid-template-columns: 1fr 175px 46px;
   align-items: end;
@@ -230,8 +227,8 @@ time {
   padding: 0 18px;
 }
 @media (max-width: 610px) {
-  body {
-    gap: 8px;
+  #add {
+    padding-top: 8px;
   }
   .list-pane {
     padding-top: 8px;
@@ -327,7 +324,7 @@ time {
   }
 }
 
-@container (height < 400px) {
+.compact {
   .list-pane {
     padding-top: 6px;
   }
