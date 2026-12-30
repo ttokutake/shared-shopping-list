@@ -6,7 +6,7 @@
 
 ## 開発
 
-Node.js 26 と pnpm 12.31.0 を使います。Linux で Chromium と WebKit を検証します。
+Node.js は [.node-version](.node-version)、pnpm は [package.json](package.json) の `packageManager` で指定したバージョンを使います。依存パッケージの解決済みバージョンは [pnpm-lock.yaml](pnpm-lock.yaml) で確認できます。[CI](.github/workflows/ci.yml) では Linux で Chromium と WebKit を検証します。
 
 ```sh
 pnpm install --frozen-lockfile

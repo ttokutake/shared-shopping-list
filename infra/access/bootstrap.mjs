@@ -23,7 +23,7 @@ export function context(env) {
         `ttokutake/shared-shopping-list/.github/workflows/${workflow}.yml@refs/heads/main` &&
       (push
         ? env.GITHUB_REPOSITORY_ID === "1515280454"
-        : ["schedule", "workflow_run"].includes(env.GITHUB_EVENT_NAME) ||
+        : env.GITHUB_EVENT_NAME === "schedule" ||
           (env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
             env.GITHUB_ACTOR === "ttokutake" &&
             env.GITHUB_TRIGGERING_ACTOR === "ttokutake")) &&
