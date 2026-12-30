@@ -432,14 +432,19 @@ function hide() {
   }
   clear();
 }
+// Resume events can overlap. Keep the current read or write, including any
+// follow-up refresh already requested by a push.
+function resume() {
+  if (!active) void sync();
+}
 document.addEventListener("visibilitychange", () =>
-  document.hidden ? hide() : sync(),
+  document.hidden ? hide() : resume(),
 );
 window.addEventListener("pagehide", hide);
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted) void sync();
+  if (e.persisted) resume();
 });
-window.addEventListener("online", sync);
+window.addEventListener("online", resume);
 navigator.serviceWorker?.addEventListener("message", (event) => {
   if (
     event.origin !== location.origin ||
