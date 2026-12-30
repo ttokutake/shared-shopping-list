@@ -62,7 +62,7 @@ Worker は静的資産、一覧、更新、通知の全リクエストで、Acce
 ## 本番への配信
 
 1. 本番の専用 Worker は workers.dev の Worker 単位の Access で保護する。Google のみ、許可2人のみ、Bypass なしにする。プレビュー、別ルート、Workers Builds は無効にする。共通ポリシーの内容は所有者が管理する。[自アプリの監査範囲](../infra/access/README.md) にはポリシーの条件や全利用先の確認は含まれない。
-2. [CI](../.github/workflows/ci.yml) は PR で実サービスの資格情報を使わず、合成値の監査・配信テストと workerd・ブラウザの検証を行う。通常の PR と必須の verify・CodeQL を通してマージする。**この仕組みを追加したマージ自体が初回配信の契機になる。**
+2. [CI](../.github/workflows/ci.yml) は PR で実サービスの資格情報を使わず、合成値の監査・配信テストと workerd・ブラウザの検証を行う。通常の PR と必須の verify・CodeQL（Default setup） を通してマージする。**この仕組みを追加したマージ自体が初回配信の契機になる。**
 3. 保護された main の push 初回だけ、検証済みの Worker と wrangler.jsonc の2ファイルを1日保存する。監査は同じ SHA の CodeQL 成功後、最新 main から行う。監査と配信の両方で古いコミット、再実行、Cloudflare GitHub App の重複ビルドを拒否する。アカウントと監査結果が同一実行・同一成果物に対応することを照合する。
 4. [配信処理](../infra/publish.mjs) はファイル名・SHA-256・Worker 名・プレビュー無効・DO の定義と v1 移行を確認する。固定版 Wrangler の `deploy worker.js --no-bundle --secrets-file` で配信する。再バンドルしない。初回の SQLite DO クラス登録と、起動時の[データ移行](data.md)は別処理。
 5. 配信後は未認証でのログイン転送、許可外の拒否、両者での同期と再ログイン、iPhone の復帰を確認する。配信中の失敗は反映の有無をまず確認する。異常時は入口を閉じ、DO を削除せず互換性のある版へ通常の修正 PR で戻す。失敗した実行の再配信はしない。
