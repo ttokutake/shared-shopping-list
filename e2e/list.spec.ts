@@ -821,3 +821,65 @@ test("resume events share in-flight requests and a push still refreshes after a 
   await page.locator("#confirm-delete").click();
   await expect(page.locator("li")).toHaveCount(0);
 });
+
+test("an online hint recovers a broken read once and preserves the registration draft", async ({
+  page,
+}) => {
+  await page.setExtraHTTPHeaders({ "x-test-user": "a" });
+  await page.goto("/");
+  const display = page.locator("#display");
+  await display.fill("入力中");
+  const online = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("online")));
+  let reads = 0;
+  await page.route("**/api/list", async (route) => {
+    reads++;
+    if (reads === 2 || reads > 4) return route.continue();
+    await online();
+    await online();
+    await route.abort();
+  });
+  const success = page.waitForResponse("**/api/list", { timeout: 3000 });
+  await online();
+  expect((await success).status()).toBe(200);
+  await expect(display).toHaveValue("入力中");
+  expect(reads).toBe(2);
+  await online();
+  await expect(page.getByText("再試行")).toBeVisible();
+  expect(reads).toBe(4);
+});
+
+test("online during an HTTP error or an interrupted write never replays it", async ({
+  page,
+}) => {
+  await page.setExtraHTTPHeaders({ "x-test-user": "a" });
+  await start(page);
+  const online = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("online")));
+  const calls: string[] = [];
+  await page.route("**/api/list", async (route) => {
+    calls.push(route.request().method());
+    if (calls.length > 1) return route.continue();
+    await online();
+    await route.fulfill({ status: 503 });
+  });
+  await online();
+  await page.getByText("再試行").click();
+  await expect(page.locator("#name")).toBeEnabled();
+  expect(calls).toEqual(["GET", "GET"]);
+  await page.route(
+    "**/api/list",
+    async (route) => {
+      calls.push(route.request().method());
+      await online();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await page.locator("#name").fill("下書き");
+  await page.locator("#add button[type=submit]").click();
+  await expect(page.getByText("再試行")).toBeVisible();
+  await online();
+  await expect(page.locator("#name")).toHaveValue("下書き");
+  expect(calls).toEqual(["GET", "GET", "POST"]);
+});

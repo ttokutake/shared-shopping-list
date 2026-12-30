@@ -344,7 +344,9 @@ form.onsubmit = (e) => {
   });
 };
 let refreshRequested = false;
-async function sync() {
+let reconnected = false;
+async function sync(retrying = false) {
+  reconnected = false;
   clearTimeout(poll);
   refreshRequested = false;
   active?.abort();
@@ -353,6 +355,7 @@ async function sync() {
   active = controller;
   const timeout = setTimeout(() => controller.abort("timeout"), 10000);
   let login = false;
+  let canRetryRead = !pending && !retrying;
   try {
     const change = pending;
     const res = await fetch("/api/list", {
@@ -378,6 +381,7 @@ async function sync() {
     if (res.status === 400) pending = undefined;
     if (!res.ok) throw Error();
     const result: Snapshot = await res.json();
+    canRetryRead = false;
     if (active !== controller) return;
     if (owner && owner !== result.owner) {
       registrationDraft = undefined;
@@ -398,8 +402,18 @@ async function sync() {
     else if (changed) draw();
     interval = change || changed ? 10000 : Math.min(60000, interval * 2);
     poll = window.setTimeout(sync, refreshRequested ? 0 : interval);
-  } catch {
+  } catch (error) {
     if (active !== controller) return;
+    // A read started on the previous network can still fail after going online.
+    if (
+      canRetryRead &&
+      !login &&
+      reconnected &&
+      (error instanceof TypeError || controller.signal.reason === "timeout")
+    ) {
+      void sync(true);
+      return;
+    }
     registrationDraft = undefined;
     clear();
     if (login) {
@@ -444,7 +458,11 @@ window.addEventListener("pagehide", hide);
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) resume();
 });
-window.addEventListener("online", resume);
+window.addEventListener("online", () => {
+  if (pending || document.hidden) return;
+  if (active) reconnected = true;
+  else void sync();
+});
 navigator.serviceWorker?.addEventListener("message", (event) => {
   if (
     event.origin !== location.origin ||
