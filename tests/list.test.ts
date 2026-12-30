@@ -1,3 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { expect, it } from "vitest";
@@ -71,6 +76,59 @@ it("replays never restore a deleted item or overwrite undo", () => {
   store.apply(add, time + 70);
   expect(store.read(time)).toEqual([]);
 });
+it("replays Quint's repurchase trace against SQLite, including physical expiry", () => {
+  const dir = mkdtempSync(join(tmpdir(), "item-trace-"));
+  const { store, db } = setup();
+  try {
+    const trace = join(dir, "item.itf.json");
+    const cli = createRequire(import.meta.url).resolve(
+      "@informalsystems/quint/dist/src/cli.js",
+    );
+    execFileSync(process.execPath, [
+      cli,
+      "test",
+      "tests/spec/item.qnt",
+      "--backend",
+      "typescript",
+      "--match",
+      "repurchaseTest",
+      "--out-itf",
+      trace,
+    ]);
+    // ITF integers are encoded as { "#bigint": "..." }. These fit in JS.
+    const { states } = JSON.parse(readFileSync(trace, "utf8"), (_, v) =>
+      v?.["#bigint"] === undefined ? v : Number(v["#bigint"]),
+    );
+    expect(states.length).toBeGreaterThan(1);
+    store.apply(add, time);
+    for (const {
+      event,
+      now,
+      bought,
+      version,
+      present,
+      changed,
+    } of states.slice(1)) {
+      const at = time + now;
+      store.clean(at, event.kind === "alarm");
+      const applied =
+        event.kind !== "alarm" &&
+        store.apply({ kind: event.kind, id: add.id, version: event.seen }, at);
+      expect(applied).toBe(changed);
+      const purchase = bought === -1 ? null : time + bought;
+      const expected = present ? [{ bought: purchase, version }] : [];
+      expect(db.prepare("SELECT bought, version FROM items").all()).toEqual(
+        expected,
+      );
+      expect(store.read(at)).toMatchObject(expected);
+      expect(store.next()).toBe(present ? purchase : null);
+    }
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("orders deadlines, hides exactly at 168h, and cleans only expired rows", () => {
   const { store, db } = setup();
   const other = { ...add, id: crypto.randomUUID(), due: "2026-12-03" };

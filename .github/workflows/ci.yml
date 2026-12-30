@@ -25,6 +25,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
       - name: Review dependency changes
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -47,6 +48,31 @@ jobs:
         run: pnpm typecheck
       - name: Unit and integration tests
         run: pnpm test
+      - name: Check the finite item model with TLC
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected
+        timeout-minutes: 5
+        env:
+          BEFORE: ${{ github.event.before }}
+          QUINT_HOME: ${{ runner.temp }}/quint
+          APALACHE: "0.62.4"
+          SHA256: 8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2
+        run: |
+          set -euo pipefail
+          # A missing previous commit (e.g. multi-commit push) requires a full check.
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null &&
+             git diff --quiet "$BEFORE" HEAD -- tests/spec tests/list.test.ts src/model.ts server/list.ts .github/workflows/ci.yml package.json pnpm-lock.yaml pnpm-workspace.yaml .node-version; then
+            echo "Item model and inputs unchanged"
+            exit 0
+          fi
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          dist="$QUINT_HOME/apalache-dist-$APALACHE"
+          mkdir -p "$dist"
+          curl -fsSL --proto '=https' --retry 2 --max-time 60 "https://github.com/apalache-mc/apalache/releases/download/v$APALACHE/apalache.tgz" -o "$dist/apalache.tgz"
+          echo "$SHA256  $dist/apalache.tgz" | sha256sum -c -
+          tar -xzf "$dist/apalache.tgz" -C "$dist"
+          test -x "$dist/apalache/bin/apalache-mc"
+          pnpm exec quint verify tests/spec/item.qnt --backend tlc --apalache-version "$APALACHE" --invariants currentOnly retention
       - name: Test release safeguards with synthetic inputs
         run: |
           node --permission --allow-fs-read="$PWD/infra/access" infra/access/bootstrap.test.mjs
