@@ -93,10 +93,10 @@ Worker は静的資産、一覧、更新、通知の全リクエストで、Acce
 [Quint の仕様](../tests/spec/item.qnt)は品目1件の購入と取り消しを最大2往復に絞る。時刻は追加時、1ミリ秒後、168時間の直前・到達時・直後とする。通知対象の変更には現存する品目の最新版が必要で、期限処理は直近の購入から168時間以上経った行だけを通知せず削除する。
 
 - 手元では `pnpm test` が TypeScript で固定シードのシミュレーションを行う。[SQLite テスト](../tests/list.test.ts)は同じ仕様から再購入の操作列を1本取得し、各操作の成否、行の内容、一覧、次の期限の基準時刻を実装と照合する。Java は不要。
-- [CI の verify](../.github/workflows/ci.yml) は保護された main への反映時に、モデル・対応する実装・検査環境に変更があれば Java 上の TLC でこのモデルの到達可能な状態を探索する。複数品目、追加の再送、実際の Alarm の起動や通知の配送はモデルの範囲外で、既存のテストで確認する。
+- [CI の verify](../.github/workflows/ci.yml) は同じリポジトリで所有者が作成・実行した main 向け PR と保護された main への反映時に、モデル・対応する実装・検査環境に変更があれば Java 上の TLC でこのモデルの到達可能な状態を探索する。複数品目、追加の再送、実際の Alarm の起動や通知の配送はモデルの範囲外で、既存のテストで確認する。
 
 #### モデル検査の依存と見直し
 
-- ローカルと PR は TypeScript だけで検査する。TLC は保護された main の該当変更時と差分を判定できない時だけ、読み取り権限の `verify` 内で配信用の秘密を渡さず、5分を上限に実行する。約183 MiB の Apalache 公式配布物は展開前に SHA-256 を照合する。
+- ローカルと上記以外の PR は TypeScript だけで検査する。TLC は対象の変更時と差分を判定できない時だけ、読み取り権限の `verify` 内で配信用の秘密を渡さず、5分を上限に実行する。約183 MiB の Apalache 公式配布物はバージョンとハッシュをキーに保護された main からだけキャッシュに保存し、復元時も展開前に SHA-256 を照合する。キャッシュは配布元への依存を減らすが、復元時の転送量はほぼ同じ。
 - Quint が配布物の自動展開に使う `tar` には、[展開先の逸脱](https://github.com/advisories/GHSA-3wwj-8j6r-q339)や[資源枯渇](https://github.com/advisories/GHSA-7c32-79xj-j3jp)の報告がある。[Quint に限った override](../pnpm-workspace.yaml) で上流の指定範囲外の修正版を使う。Quint 更新時に依存範囲と `pnpm audit` を確認し、通常解決で修正版になる場合は上書きを外して両方式を再検証する。
 - TLC の前処理で Quint が Apalache に行う gRPC の問い合わせは固定だが、実際に使う `ServerReflectionRequest` の古い生成コードに [protobuf の DoS 警告（CVE-2022-3171）](https://github.com/protocolbuffers/protobuf/security/advisories/GHSA-h4h5-3hr4-j3g2) が出る。実行条件の限定は影響を抑えるためで、根本修正には生成コードの更新も必要。Apalache 更新時は公式のハッシュと上流の修正を確認し、警告を抑止せず正常例と違反例を再検証する。
