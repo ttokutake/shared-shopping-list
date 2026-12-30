@@ -15,13 +15,14 @@ test "$(git rev-parse --show-object-format)" = sha256
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
 repo="repos/$GITHUB_REPOSITORY"
-runs="$repo/actions/workflows/codeql.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA"
+runs="$repo/actions/runs?branch=main&event=dynamic&head_sha=$GITHUB_SHA"
 for attempt in {1..60}; do
   result=$(gh api "$runs" | jq -er --arg sha "$GITHUB_SHA" '
-    if .total_count == 0 then "waiting"
-    elif .total_count == 1 and (.workflow_runs | length == 1) then
-      .workflow_runs[0] |
-      if .head_sha == $sha and .head_branch == "main" and .event == "push" and .run_attempt == 1
+    [.workflow_runs[] | select(.path == "dynamic/github-code-scanning/codeql" and .name == "Push on main")] |
+    if length == 0 then "waiting"
+    elif length == 1 then
+      .[0] |
+      if .head_sha == $sha and .head_branch == "main" and .event == "dynamic" and .run_attempt == 1
       then .conclusion // "waiting" else "unexpected" end
     else "ambiguous" end')
   case "$result" in
