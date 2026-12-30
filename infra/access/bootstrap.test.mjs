@@ -13,7 +13,7 @@ const hash = (s) => createHash("sha256").update(s).digest("hex");
 const env = {
   GITHUB_REPOSITORY: "ttokutake/shared-shopping-list",
   GITHUB_WORKFLOW_REF:
-    "ttokutake/shared-shopping-list/.github/workflows/access-bootstrap.yml@refs/heads/main",
+    "ttokutake/shared-shopping-list/.github/workflows/access-audit.yml@refs/heads/main",
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
   GITHUB_ACTOR: "ttokutake",

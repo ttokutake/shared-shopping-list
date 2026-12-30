@@ -16,7 +16,7 @@ const unique = (values) => new Set(values).size === values.length;
 
 export function context(env) {
   const push = env.GITHUB_EVENT_NAME === "push";
-  const workflow = push ? "ci" : "access-bootstrap";
+  const workflow = push ? "ci" : "access-audit";
   checked(
     env.GITHUB_REPOSITORY === "ttokutake/shared-shopping-list" &&
       env.GITHUB_WORKFLOW_REF ===
