@@ -16,14 +16,14 @@ const unique = (values) => new Set(values).size === values.length;
 
 export function context(env) {
   const push = env.GITHUB_EVENT_NAME === "push";
-  const workflow = push ? "ci" : "access-bootstrap";
+  const workflow = push ? "ci" : "access-audit";
   checked(
     env.GITHUB_REPOSITORY === "ttokutake/shared-shopping-list" &&
       env.GITHUB_WORKFLOW_REF ===
         `ttokutake/shared-shopping-list/.github/workflows/${workflow}.yml@refs/heads/main` &&
       (push
         ? env.GITHUB_REPOSITORY_ID === "1515280454"
-        : ["schedule", "workflow_run"].includes(env.GITHUB_EVENT_NAME) ||
+        : env.GITHUB_EVENT_NAME === "schedule" ||
           (env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
             env.GITHUB_ACTOR === "ttokutake" &&
             env.GITHUB_TRIGGERING_ACTOR === "ttokutake")) &&

@@ -13,7 +13,7 @@ const hash = (s) => createHash("sha256").update(s).digest("hex");
 const env = {
   GITHUB_REPOSITORY: "ttokutake/shared-shopping-list",
   GITHUB_WORKFLOW_REF:
-    "ttokutake/shared-shopping-list/.github/workflows/access-bootstrap.yml@refs/heads/main",
+    "ttokutake/shared-shopping-list/.github/workflows/access-audit.yml@refs/heads/main",
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
   GITHUB_ACTOR: "ttokutake",
@@ -253,6 +253,7 @@ test("trusted owner, protected SHA256 main, no replays or debug", async () => {
     { GITHUB_REPOSITORY: "other" },
     { GITHUB_REF: "refs/heads/other" },
     { GITHUB_EVENT_NAME: "pull_request" },
+    { GITHUB_EVENT_NAME: "workflow_run" },
     { GITHUB_ACTOR: "other" },
     { GITHUB_TRIGGERING_ACTOR: "other" },
     { GITHUB_WORKFLOW_REF: "other" },
@@ -401,11 +402,10 @@ test("only a pinned push exports an AUD digest and a scope, never a credential",
       (await exercise(fixture(), { ...ci, ...change }, sink)).code,
       1,
     );
-  for (const event of ["schedule", "workflow_run"])
-    assert.equal(
-      (await exercise(fixture(), { GITHUB_EVENT_NAME: event }, sink)).code,
-      0,
-    );
+  assert.deepEqual(
+    await exercise(fixture(), { GITHUB_EVENT_NAME: "schedule" }, sink),
+    { code: 0, stage: "OWN_BINDING_OK", n: 4 },
+  );
   assert.equal((await exercise(initialFixture(), ci, sink)).n, 0);
   for (const fail of [
     (f) => (f.detail.aud = "7".repeat(64)),

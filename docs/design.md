@@ -55,14 +55,14 @@ Worker は静的資産、一覧、更新、通知の全リクエストで、Acce
 - 購読は認証済みアカウントごとに5件まで。端末ごとに有効化し、端末を譲る前に解除する。ログアウトだけでは自動解除されない。登録は最終確認から最長90日で失効する。機種変更や購読の失効後は新しい端末で再設定する。
 - SQLite の devices に購読情報とサーバー内部のアカウント識別子を保存する。購読URLや鍵は機密情報。レスポンス・ログ・通知には出さない。Apple、FCM、Mozilla の明示した HTTPS 経路以外は拒否し、リダイレクトは禁止する。未対応のサービスは通常の同期を利用する。
 - 変更が成立したときだけ、相手の有効な端末ごとに同じトランザクションで deliveries を記録する。購入取消で買うものに戻ったときは、通知に限り既存の `add` を使う。自動削除は対象外。通知には品名や人名を載せない。購読解除・期限切れ・404・410 で関連分を削除する。最大100件、5分で失効し、Alarm ごとに最大4件処理する。通信失敗・408・429・5xx は5秒、30秒、120秒後の最大3回再試行。受信側は同じイベントの通知タグを再利用する。配信・順序・重複排除は保証されない。
-- [web-push 4.0.0](https://github.com/web-push-libs/web-push) の generateRequestDetails で [RFC 8291](https://datatracker.ietf.org/doc/html/rfc8291) の暗号化と [RFC 8292](https://datatracker.ietf.org/doc/html/rfc8292) の署名を行う。送信は DO の Alarm から Workers fetch を使い、リダイレクトを拒否し、4秒で打ち切る。[2026-08-04 以降の互換日付](https://developers.cloudflare.com/changelog/post/2026-08-04-nodejs-compat-default/) で Node 互換が有効になる。
+- [web-push](https://github.com/web-push-libs/web-push) の generateRequestDetails で [RFC 8291](https://datatracker.ietf.org/doc/html/rfc8291) の暗号化と [RFC 8292](https://datatracker.ietf.org/doc/html/rfc8292) の署名を行う。送信は DO の Alarm から Workers fetch を使い、リダイレクトを拒否し、4秒で打ち切る。[2026-08-04 以降の互換日付](https://developers.cloudflare.com/changelog/post/2026-08-04-nodejs-compat-default/) で Node 互換が有効になる。
 - 本番設定時は Worker の Secret に VAPID_PRIVATE_KEY、VAPID_PUBLIC_KEY、VAPID_SUBJECT を設定する。鍵は P-256 の秘密鍵32バイトと非圧縮公開鍵65バイトをパディングなしの base64url で表す。連絡先はプッシュ事業者に渡るので通知専用の mailto アドレスを選ぶ。ブラウザには公開鍵のみ渡す。設定がない場合や鍵の不一致時はボタンを出さず購読登録を拒否する。鍵の切り替え前に旧購読を解除し、切り替え後に各端末で登録し直す。
 - 初回利用時は実機でホーム画面からの再ログイン・購読・受信・解除を確認する。送信先やヘッダー、本文を含む通信ログを有効にしない。
 
 ## 本番への配信
 
 1. 本番の専用 Worker は workers.dev の Worker 単位の Access で保護する。Google のみ、許可2人のみ、Bypass なしにする。プレビュー、別ルート、Workers Builds は無効にする。共通ポリシーの内容は所有者が管理する。[自アプリの監査範囲](../infra/access/README.md) にはポリシーの条件や全利用先の確認は含まれない。
-2. [CI](../.github/workflows/ci.yml) は PR で実サービスの資格情報を使わず、合成値の監査・配信テストと workerd・ブラウザの検証を行う。通常の PR と必須の verify・CodeQL を通してマージする。**この仕組みを追加したマージ自体が初回配信の契機になる。**
+2. [CI](../.github/workflows/ci.yml) は PR で実サービスの資格情報を使わず、合成値の監査・配信テストと workerd・ブラウザの検証を行う。通常の PR と必須の verify・CodeQL（Default setup） を通してマージする。**この仕組みを追加したマージ自体が初回配信の契機になる。**
 3. 保護された main の push 初回だけ、検証済みの Worker と wrangler.jsonc の2ファイルを1日保存する。監査は同じ SHA の CodeQL 成功後、最新 main から行う。監査と配信の両方で古いコミット、再実行、Cloudflare GitHub App の重複ビルドを拒否する。アカウントと監査結果が同一実行・同一成果物に対応することを照合する。
 4. [配信処理](../infra/publish.mjs) はファイル名・SHA-256・Worker 名・プレビュー無効・DO の定義と v1 移行を確認する。固定版 Wrangler の `deploy worker.js --no-bundle --secrets-file` で配信する。再バンドルしない。初回の SQLite DO クラス登録と、起動時の[データ移行](data.md)は別処理。
 5. 配信後は未認証でのログイン転送、許可外の拒否、両者での同期と再ログイン、iPhone の復帰を確認する。配信中の失敗は反映の有無をまず確認する。異常時は入口を閉じ、DO を削除せず互換性のある版へ通常の修正 PR で戻す。失敗した実行の再配信はしない。
@@ -87,3 +87,16 @@ Worker は静的資産、一覧、更新、通知の全リクエストで、Acce
 - `pnpm test:e2e` の前半は Miniflare の Access シミュレーションを使い、生成した Worker を直接起動する。合成データの購入時刻を期限直前に移し、実際の Alarm が対象行を削除するまで API にアクセスせず SQLite を観察する。別の検査で workerd を再起動し、2人目が同じ一覧を取得できることを確認する。
 - 後半の Playwright はループバック専用の入口で2人を切り替える。認証切れと画面内の時刻境界は模擬応答を使う。Cloudflare の実セッションと実機 Safari は本番確認の対象。
 - 通知テストは合成した鍵と購読のみを使う。workerd の署名・暗号化を通した後、送信先への通信を模擬し、別実装の受信側で署名・クレーム・復号した操作内容を確認する。プッシュサービスや実端末には送信しない。
+
+### 購入と再購入のモデル
+
+[Quint の仕様](../tests/spec/item.qnt)は品目1件の購入と取り消しを最大2往復に絞る。時刻は追加時、1ミリ秒後、168時間の直前・到達時・直後とする。通知対象の変更には現存する品目の最新版が必要で、期限処理は直近の購入から168時間以上経った行だけを通知せず削除する。
+
+- 手元では `pnpm test` が TypeScript で固定シードのシミュレーションを行う。[SQLite テスト](../tests/list.test.ts)は同じ仕様から再購入の操作列を1本取得し、各操作の成否、行の内容、一覧、次の期限の基準時刻を実装と照合する。Java は不要。
+- [CI の verify](../.github/workflows/ci.yml) は同じリポジトリで所有者が作成・実行した main 向け PR と保護された main への反映時に、モデル・対応する実装・検査環境に変更があれば Java 上の TLC でこのモデルの到達可能な状態を探索する。複数品目、追加の再送、実際の Alarm の起動や通知の配送はモデルの範囲外で、既存のテストで確認する。
+
+#### モデル検査の依存と見直し
+
+- ローカルと上記以外の PR は TypeScript だけで検査する。TLC は対象の変更時と差分を判定できない時だけ、読み取り権限の `verify` 内で配信用の秘密を渡さず、5分を上限に実行する。約183 MiB の Apalache 公式配布物はバージョンとハッシュをキーに保護された main からだけキャッシュに保存し、復元時も展開前に SHA-256 を照合する。キャッシュは配布元への依存を減らすが、復元時の転送量はほぼ同じ。
+- Quint が配布物の自動展開に使う `tar` には、[展開先の逸脱](https://github.com/advisories/GHSA-3wwj-8j6r-q339)や[資源枯渇](https://github.com/advisories/GHSA-7c32-79xj-j3jp)の報告がある。[Quint に限った override](../pnpm-workspace.yaml) で上流の指定範囲外の修正版を使う。Quint 更新時に依存範囲と `pnpm audit` を確認し、通常解決で修正版になる場合は上書きを外して両方式を再検証する。
+- TLC の前処理で Quint が Apalache に行う gRPC の問い合わせは固定だが、実際に使う `ServerReflectionRequest` の古い生成コードに [protobuf の DoS 警告（CVE-2022-3171）](https://github.com/protocolbuffers/protobuf/security/advisories/GHSA-h4h5-3hr4-j3g2) が出る。実行条件の限定は影響を抑えるためで、根本修正には生成コードの更新も必要。Apalache 更新時は公式のハッシュと上流の修正を確認し、警告を抑止せず正常例と違反例を再検証する。
