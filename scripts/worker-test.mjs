@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -305,6 +306,52 @@ test("legacy required dates migrate on DO restart without losing rows or retry r
     assert.equal(result[1].due, null);
     await mf.unsafeEvictDurableObject(...target);
     assert.deepEqual(await send(), result);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("only authenticated entry JS and CSS have private immutable responses", async () => {
+  const mf = localRuntime({ identity: members[0] });
+  try {
+    const html = await mf.dispatchFetch(origin);
+    assert.equal(html.headers.get("cache-control"), "private, no-store");
+    const paths = Array.from(
+      (await html.text()).matchAll(/"(\/assets\/[^"]+)"/g),
+      (m) => m[1],
+    );
+    assert.deepEqual(paths.map((path) => path.split(".").at(-1)).sort(), [
+      "css",
+      "js",
+    ]);
+    for (const path of paths) {
+      assert.match(
+        path,
+        /^\/assets\/(index-[\w-]{8}\.js|style-[\w-]{8}\.css)$/,
+      );
+      const res = await mf.dispatchFetch(origin + path);
+      assert.equal(res.status, 200);
+      assert.equal(
+        res.headers.get("cache-control"),
+        "private, max-age=31536000, immutable",
+      );
+      assert.deepEqual(
+        Buffer.from(await res.arrayBuffer()),
+        readFileSync(`dist${path}`),
+      );
+      const denied = await mf.dispatchFetch(`${origin}${path}?test`);
+      assert.equal(denied.status, 403);
+      assert.equal(denied.headers.get("cache-control"), "private, no-store");
+    }
+    for (const path of [
+      "/.vite/manifest.json",
+      "/assets/index-aaaaaaaa.js",
+      "/assets/index.css",
+    ]) {
+      const missing = await mf.dispatchFetch(origin + path);
+      assert.equal(missing.status, 404);
+      assert.equal(missing.headers.get("cache-control"), "private, no-store");
+    }
   } finally {
     await mf.dispose();
   }

@@ -17,7 +17,9 @@ for (const width of [320, 390]) {
       "**/assets/*.js",
       async (route) => {
         const response = await route.fetch();
-        expect(response.headers()["cache-control"]).toBe("private, no-store");
+        expect(response.headers()["cache-control"]).toBe(
+          "private, max-age=31536000, immutable",
+        );
         await route.fulfill({
           response,
           body: `${await response.text()};document.title="旧版";`,

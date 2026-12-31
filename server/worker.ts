@@ -10,9 +10,14 @@ export { ShoppingList } from "./shopping-list.ts";
 interface Env extends ListEnv {
   LIST: DurableObjectNamespace;
 }
-function secure(res: Response) {
+function secure(res: Response, immutable = false) {
   const headers = new Headers(res.headers);
-  headers.set("cache-control", "private, no-store");
+  headers.set(
+    "cache-control",
+    immutable && res.status === 200
+      ? "private, max-age=31536000, immutable"
+      : "private, no-store",
+  );
   headers.set("x-content-type-options", "nosniff");
   headers.set(
     "content-security-policy",
@@ -48,15 +53,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
   );
   if (!identity) return deny;
   const asset = assets.get(url.pathname);
-  if (asset && req.method === "GET")
-    return new Response(
-      asset.type === "image/png"
-        ? Uint8Array.from(atob(asset.body), (c) => c.charCodeAt(0))
-        : asset.body,
-      {
-        headers: { "content-type": asset.type },
-      },
-    );
+  if (asset && req.method === "GET") return asset;
   const push = url.pathname === "/api/push";
   if (!push && url.pathname !== "/api/list")
     return new Response(null, { status: 404 });
@@ -110,7 +107,18 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext) {
     try {
-      return secure(await handle(req, env, ctx));
+      const result = await handle(req, env, ctx);
+      if (result instanceof Response) return secure(result);
+      const { type, body, immutable } = result;
+      return secure(
+        new Response(
+          type === "image/png"
+            ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0))
+            : body,
+          { headers: { "content-type": type } },
+        ),
+        immutable,
+      );
     } catch {
       return secure(new Response(null, { status: 503 }));
     }
