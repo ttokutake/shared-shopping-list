@@ -1,7 +1,7 @@
 {
   "entry": ["scripts/*.mjs"],
   "project": [
-    "src/**/*.ts",
+    "src/**/*.{ts,tsx}",
     "server/**/*.ts",
     "e2e/**/*.ts",
     "tests/**/*.ts",
