@@ -12,12 +12,33 @@ for (const width of [320, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
-    // Simulate an older bundle at first load. Only a new document executes the new one.
+    // Different releases never serve different bytes at the same immutable URL.
+    const previous = "/assets/index-Previous.js";
+    let current = "";
     await page.route(
-      "**/assets/*.js",
+      "/",
       async (route) => {
         const response = await route.fetch();
-        expect(response.headers()["cache-control"]).toBe("private, no-store");
+        const html = await response.text();
+        current = html.match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1] ?? "";
+        expect(current).toBeTruthy();
+        expect(current).not.toBe(previous);
+        await route.fulfill({
+          response,
+          body: html.replace(current, previous),
+        });
+      },
+      { times: 1 },
+    );
+    await page.route(
+      previous,
+      async (route) => {
+        const response = await route.fetch({
+          url: new URL(current, route.request().url()).href,
+        });
+        expect(response.headers()["cache-control"]).toBe(
+          "private, max-age=31536000, immutable",
+        );
         await route.fulfill({
           response,
           body: `${await response.text()};document.title="旧版";`,
@@ -62,6 +83,10 @@ for (const width of [320, 390]) {
     const documentLoad = await page.reload();
     expect(documentLoad?.headers()["cache-control"]).toBe("private, no-store");
     expect((await list).status()).toBe(200);
+    await expect(page.locator('script[type="module"]')).toHaveAttribute(
+      "src",
+      current,
+    );
     await expect(page).toHaveTitle("共有買い物リスト");
     await page.getByRole("button", { name: "名前変更" }).click();
     await expect(page.locator("#display")).toHaveValue("あおい");
