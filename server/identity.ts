@@ -3,8 +3,8 @@ import type { SyncKvStorage } from "@cloudflare/workers-types";
 import { address, allowedEmails } from "./allowlist.ts";
 import type { Pin } from "./schema.ts";
 
-// Pin the verified pair to the application. Changing the AUD or either email
-// must not silently reassign access or keep sending to previous recipients.
+// 検証済みの2人をアプリに固定する。AUD または一方のメールアドレスが変わっても、
+// アクセス権を暗黙に移したり、以前の宛先に送信し続けたりしない。
 function digest(...values: unknown[]) {
   return createHash("sha256").update(JSON.stringify(values)).digest("base64");
 }
@@ -17,8 +17,8 @@ export function grants(aud: string, raw: unknown) {
   return emails.map((_, i) => binding(aud, emails, i));
 }
 
-// The browser gets a separate opaque account-switch guard. Neither it nor a
-// supplied name grants access. Only the Worker can set the internal account.
+// ブラウザにはアカウント切り替えの検知用に、元の情報を特定できない別の値を渡す。
+// この値や入力した名前でアクセスを許可しない。内部アカウントを設定できるのは Worker だけ。
 export function identify(
   aud: string,
   raw: unknown,
@@ -43,7 +43,7 @@ export function identify(
   };
 }
 
-// One fixed-size authorization record in the same SQLite DO. No display names.
+// 同じ SQLite DO に固定長の認可レコードを1件だけ保存する。表示名は含めない。
 export class Household {
   private pins: Pin[];
   private grants: string[] | undefined;

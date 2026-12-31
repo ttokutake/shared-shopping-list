@@ -10,12 +10,12 @@ import {
 export class Store {
   private sql: SqlStorage;
   private sweepAt = Infinity;
-  // Only this DO writes items. Invalidate before writes, including a rollback.
+  // 品目を書き込むのはこの DO だけ。ロールバックする場合も含め、書き込み前にキャッシュを無効にする。
   private oldestPurchase: number | null | undefined;
   constructor(sql: SqlStorage) {
     this.sql = sql;
   }
-  // Reuse normal traffic. No timer, Alarm or SQL scan on an early poll.
+  // 通常の通信を利用する。期限前のポーリングではタイマー、Alarm、SQL スキャンを使わない。
   sweep(now: number) {
     this.sql.exec("DELETE FROM additions WHERE until<=?", now);
     this.sweepAt =

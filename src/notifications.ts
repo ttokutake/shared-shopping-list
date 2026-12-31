@@ -19,7 +19,7 @@ async function api(
     body: JSON.stringify({ owner, action, subscription }),
   });
   if (res.status === 409) {
-    // Never transfer a subscription to another account on a shared device.
+    // 共有端末で購読を別のアカウントに移さない。
     await subscription.unsubscribe();
     throw Error();
   }

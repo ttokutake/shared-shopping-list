@@ -64,7 +64,7 @@ jobs:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          # A missing previous commit (e.g. multi-commit push) requires a full check.
+          # 複数コミットの push などで直前のコミットを参照できない場合は、全体を検査する。
           if git cat-file -e "$BEFORE^{commit}" 2>/dev/null &&
              git diff --quiet "$BEFORE" HEAD -- tests/spec tests/list.test.ts src/model.ts server/list.ts .github/workflows/ci.yml package.json pnpm-lock.yaml pnpm-workspace.yaml .node-version; then
             echo "Item model and inputs unchanged"

@@ -6,7 +6,7 @@ import { useNotifications } from "./notifications.ts";
 import { useList } from "./sync.ts";
 
 type List = ReturnType<typeof useList>;
-// iOS can pan and shrink the visual viewport without resizing the layout viewport.
+// iOS では layout viewport のサイズを変えずに visual viewport だけが移動・縮小することがある。
 const viewport = window.visualViewport;
 if (viewport) {
   const fitScreen = () => {
@@ -71,7 +71,7 @@ function Section({
       <ul>
         {group.map((item) => {
           const { id, version } = item;
-          // A confirmation belongs to exactly this version, even across refreshes.
+          // 再取得を挟んでも、確認はこのバージョンだけに有効。
           return (
             <li key={`${id}:${version}`}>
               <div>

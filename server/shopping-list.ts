@@ -12,7 +12,7 @@ export interface ListEnv extends PushConfig {
   ACCESS_ALLOWED_EMAILS_JSON?: string;
 }
 
-// Only the authenticated Worker constructs this envelope.
+// このメッセージを組み立てるのは認証を済ませた Worker だけ。
 export type ListRequest = NonNullable<ReturnType<typeof identify>> & {
   change?: Change;
   registration?: Registration;
@@ -85,7 +85,7 @@ export class ShoppingList extends DurableObject<ListEnv> {
       return new Response(null, { status: 400 });
     const next = change ? null : this.#store.next();
     if (change || (next !== null && next + purchaseRetention <= now)) {
-      // Queue only successful mutations, in the same transaction. External I/O stays in alarm().
+      // 成功した変更だけを同じトランザクションでキューに入れる。外部との入出力は alarm() に限る。
       this.ctx.storage.transactionSync(() => {
         this.#store.clean(now);
         const recipient = this.#household.partner(account);
@@ -95,7 +95,7 @@ export class ShoppingList extends DurableObject<ListEnv> {
           recipient &&
           this.transport
         ) {
-          // Undo returns the existing item to the shopping list. Only the notification uses "add".
+          // 取り消しでは既存の品目を買い物リストに戻す。通知にだけ "add" を使う。
           const kind = change.kind === "undo" ? "add" : change.kind;
           this.#push.enqueue(kind, recipient, now);
         }

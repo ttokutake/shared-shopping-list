@@ -3,7 +3,7 @@ import { day, today } from "../src/model.ts";
 import { localEntry } from "./dev.mjs";
 import { localRuntime, members } from "./runtime.mjs";
 
-// Always own a fresh in-memory runtime. Never take a database, URL or port.
+// 毎回専用のインメモリランタイムを作る。データベース、URL、ポートの指定は受け付けない。
 export async function startPreview() {
   if (!existsSync("bundle/worker.js")) throw Error("Run pnpm build first");
   const runtime = localRuntime({ entry: localEntry(), offline: true });
@@ -15,8 +15,8 @@ export async function startPreview() {
     const { now, owner, items, pushKey } = await list.json();
     if (items.length || pushKey) throw Error("Expected a fresh offline list");
 
-    // The normal add API correctly rejects past deadlines. Insert the initial
-    // rows together, then buy through the app to schedule the real cleanup.
+    // 通常の追加 API は過去の期限を仕様どおり拒否する。初期行をまとめて挿入してから、
+    // アプリ経由で購入し、実際の削除処理を予約する。
     const sql = await runtime.unsafeGetDurableObjectStorage(
       "shared-shopping-list",
       "ShoppingList",

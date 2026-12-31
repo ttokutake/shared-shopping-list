@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
-// Only the entry bundles produced by Vite qualify, never files copied from public/.
+// 対象は Vite が生成したエントリーバンドルだけ。public/ からのコピーは除く。
 const manifestPath = "dist/.vite/manifest.json";
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 const script = manifest["index.html"].file;

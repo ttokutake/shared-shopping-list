@@ -1,5 +1,5 @@
-// Reject the whole configuration on malformed entries. Do not trim or
-// expand aliases.
+// 不正な項目があれば設定全体を拒否する。前後の空白の除去や
+// エイリアスの展開は行わない。
 export function address(value: unknown): string | undefined {
   if (
     typeof value !== "string" ||

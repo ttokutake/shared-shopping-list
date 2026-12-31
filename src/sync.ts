@@ -20,8 +20,8 @@ function readName(owner: string) {
   }
 }
 
-// One request coordinator per page. Mark writes pending synchronously,
-// even if several events arrive before React commits the next render.
+// リクエストはページごとに1か所で調整する。React が次の描画を反映する前に
+// 複数のイベントが届いても対応できるよう、書き込み中のフラグを同期的に立てる。
 function createList() {
   let notify: (() => void) | undefined;
   let view = initial;
@@ -118,7 +118,7 @@ function createList() {
       poll = window.setTimeout(sync, refreshRequested ? 0 : interval);
     } catch (error) {
       if (active !== controller) return;
-      // A read started on the previous network can still fail after going online.
+      // 回線復帰後でも、切り替え前の回線で始めた読み取りは失敗することがある。
       if (
         canRetryRead &&
         !login &&
@@ -164,7 +164,7 @@ function createList() {
       notify = undefined;
     };
   }
-  // One list for the page. Start the initial read before React mounts.
+  // ページごとにリストは1つ。React のマウント前に初回の読み取りを始める。
   document.addEventListener("visibilitychange", () =>
     document.hidden ? hide() : resume(),
   );
@@ -186,7 +186,7 @@ function createList() {
       (pending && !active)
     )
       return;
-    // A push must never abort an in-flight purchase or retry a failed submission.
+    // プッシュ受信時に処理中の購入を中断したり、失敗した送信を再試行したりしない。
     if (active) refreshRequested = true;
     else void sync();
   });

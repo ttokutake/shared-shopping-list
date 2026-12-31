@@ -1,4 +1,4 @@
-// Test-only receiver. Uses Node primitives independently of web-push and http_ece.
+// テスト専用の受信処理。web-push と http_ece に依存せず、Node の基本機能を使う。
 import assert from "node:assert/strict";
 import {
   createDecipheriv,
@@ -58,7 +58,7 @@ export function receiver() {
       assert.equal(headers["Content-Encoding"], "aes128gcm");
       assert.equal(headers["Content-Type"], "application/octet-stream");
       assert.ok(+headers.TTL > 0 && +headers.TTL <= 300);
-      // RFC 8291 sections 3 and 4. This application sends one small record.
+      // RFC 8291 の第3節と第4節に準拠。このアプリが送るのは小さなレコード1件。
       const bytes = Buffer.from(row.payload);
       const salt = bytes.subarray(0, 16);
       assert.equal(bytes[20], 65);

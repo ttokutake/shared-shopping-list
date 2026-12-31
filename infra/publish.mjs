@@ -105,7 +105,7 @@ export function publish(env, execute = spawnSync) {
       },
     );
     checked(!result.error && result.status === 0);
-    // Never forward raw CLI output. Only accept the fixed successful receipt.
+    // CLI の生出力は転送せず、所定の形式の成功記録だけを受け付ける。
     const version = result.stdout.match(
       /^Current Version ID: ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})[ \t]*$/m,
     )?.[1];
