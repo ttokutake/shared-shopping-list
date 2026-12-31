@@ -117,6 +117,13 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
     due: null,
   });
   await expect(page.locator("li")).toHaveCount(0);
+  // Re-rendering a remote change must leave the draft and keyboard alone.
+  await page.setViewportSize({ width: 320, height: 280 });
+  const draft = page.getByLabel("品名");
+  const due = page.getByLabel("いつまでに");
+  await due.fill("2099-12-31");
+  await draft.fill("編集中");
+  await expect(draft).toBeFocused();
   const updated = page.waitForRequest((r) => r.url().endsWith("/api/list"), {
     timeout: 2500,
   });
@@ -173,6 +180,9 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
   await updated;
   await expect(page.locator("li")).toContainText("小麦粉", { timeout: 2500 });
   await expect(page.locator("li")).toContainText("特売なら");
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("編集中");
+  await expect(due).toHaveValue("2099-12-31");
   await toggle.click();
   await expect(toggle).toHaveText("通知 OFF");
   await change({ kind: "delete", version: 0 });

@@ -1,26 +1,10 @@
-function element<T extends HTMLElement>(id: string) {
-  const el = document.querySelector<T>(id);
-  if (!el) throw Error("Missing notification control");
-  return el;
-}
-const button = element<HTMLButtonElement>("#push");
-const status = element("#push-status");
-let current: { owner: string; key: string } | undefined;
-let registration: ServiceWorkerRegistration | undefined;
-let enabled = false;
-let busy = false;
+import { useLayoutEffect, useRef, useState } from "react";
+
 const available =
   "serviceWorker" in navigator &&
   "PushManager" in window &&
   "Notification" in window;
 
-function show(on: boolean, text = "") {
-  enabled = on;
-  button.setAttribute("aria-pressed", String(on));
-  button.textContent = on ? "通知 ON" : "通知 OFF";
-  button.setAttribute("aria-label", "この端末の通知");
-  status.textContent = text;
-}
 async function api(
   owner: string,
   action: string,
@@ -43,79 +27,89 @@ async function api(
   return (await res.json()).enabled === true;
 }
 
-export async function configurePush(owner?: string, key?: string) {
-  if (!owner || !key || !available) {
-    current = undefined;
-    button.hidden = true;
-    show(false);
-    return;
-  }
-  if (current?.owner === owner && current.key === key) return;
-  const config = { owner, key };
-  current = config;
-  button.hidden = true;
-  show(false);
-  try {
-    const reg = await navigator.serviceWorker.register("/sw.js", {
-      updateViaCache: "none",
-    });
-    await navigator.serviceWorker.ready;
-    if (current !== config) return;
-    registration = reg;
-    const granted = Notification.permission === "granted";
-    const sub = granted && (await reg.pushManager.getSubscription());
-    const on = sub && (await api(owner, "status", sub));
-    if (current !== config) return;
-    show(Boolean(on) && granted);
-    button.hidden = false;
-  } catch {
-    if (current === config) {
-      current = undefined;
-      status.textContent = "通知の設定を確認できませんでした";
-    }
-  }
-}
-
-button.onclick = async () => {
-  const config = current,
-    reg = registration;
-  if (!config || !reg || busy) return;
-  busy = true;
-  button.disabled = true;
-  try {
-    if (enabled) {
-      const sub = await reg.pushManager.getSubscription();
-      if (sub) {
-        await api(config.owner, "disable", sub);
-        await sub.unsubscribe();
+export function useNotifications(owner?: string, key?: string) {
+  const [registration, setRegistration] = useState<ServiceWorkerRegistration>();
+  const [enabled, setEnabled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const current = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    setRegistration(undefined);
+    setStatus("");
+    setEnabled(false);
+    setBusy(false);
+    if (!owner || !key || !available) return;
+    const controller = new AbortController();
+    current.current = controller;
+    const { signal } = controller;
+    async function check(account: string) {
+      try {
+        const reg = await navigator.serviceWorker.register("/sw.js", {
+          updateViaCache: "none",
+        });
+        await navigator.serviceWorker.ready;
+        if (signal.aborted) return;
+        const sub =
+          Notification.permission === "granted" &&
+          (await reg.pushManager.getSubscription());
+        if (signal.aborted) return;
+        const on = sub && (await api(account, "status", sub));
+        if (signal.aborted) return;
+        setEnabled(Boolean(on));
+        setRegistration(reg);
+      } catch {
+        if (!signal.aborted) setStatus("通知の設定を確認できませんでした");
       }
-      if (current === config) show(false);
-      return;
     }
-    const permission =
-      Notification.permission === "default"
-        ? await Notification.requestPermission()
-        : Notification.permission;
-    if (current !== config) return;
-    if (permission !== "granted") {
-      show(
-        false,
-        permission === "denied" ? "ブラウザの設定で通知を許可してください" : "",
-      );
+    void check(owner);
+    return () => controller.abort();
+  }, [owner, key]);
+  async function toggle() {
+    const signal = current.current?.signal;
+    if (!owner || !key || !registration || !signal || signal.aborted || busy)
       return;
+    setBusy(true);
+    setStatus("");
+    try {
+      if (enabled) {
+        const sub = await registration.pushManager.getSubscription();
+        if (signal.aborted) return;
+        if (sub) {
+          await api(owner, "disable", sub);
+          await sub.unsubscribe();
+        }
+        if (!signal.aborted) setEnabled(false);
+        return;
+      }
+      const permission =
+        Notification.permission === "default"
+          ? await Notification.requestPermission()
+          : Notification.permission;
+      if (signal.aborted) return;
+      if (permission !== "granted") {
+        if (permission === "denied")
+          setStatus("ブラウザの設定で通知を許可してください");
+        return;
+      }
+      const sub = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: key,
+      });
+      if (signal.aborted) return;
+      const on = await api(owner, "enable", sub);
+      if (!signal.aborted) setEnabled(on);
+    } catch {
+      if (!signal.aborted)
+        setStatus("通知の変更を確認できません。再度お試しください");
+    } finally {
+      if (!signal.aborted) setBusy(false);
     }
-    const sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: config.key,
-    });
-    if (current !== config) return;
-    const on = await api(config.owner, "enable", sub);
-    if (current === config) show(on);
-  } catch {
-    if (current === config)
-      status.textContent = "通知の変更を確認できません。再度お試しください";
-  } finally {
-    busy = false;
-    button.disabled = false;
   }
-};
+  return {
+    enabled,
+    busy,
+    status,
+    toggle,
+    hidden: !owner || !key || !registration,
+  };
+}
