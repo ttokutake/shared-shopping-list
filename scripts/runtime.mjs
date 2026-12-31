@@ -117,8 +117,8 @@ export function testVapid() {
   };
 }
 
-// This isolated test entry intercepts only the network boundary. Never bind
-// these synthetic credentials to a worker that can use the live transport.
+// 隔離したテスト用エントリーで通信境界だけを差し替える。実際に送信できる Worker に
+// この合成認証情報を絶対に紐付けない。
 function mockTransport() {
   return `
  import {ShoppingList as List} from "./worker.js";

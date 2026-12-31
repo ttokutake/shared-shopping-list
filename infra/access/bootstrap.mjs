@@ -39,8 +39,8 @@ export function context(env) {
   );
 }
 
-// Bind the two job outputs to this account, attempt, commit and tested files.
-// Only the protected CI workflow can provide these values via needs.audit.
+// ジョブの出力2件を、このアカウント、実行回、コミット、テスト済みファイルに紐付ける。
+// needs.audit 経由でこれらの値を渡せるのは、保護された CI ワークフローだけ。
 export function releaseScope(env, audience) {
   context(env);
   checked(
@@ -85,8 +85,8 @@ async function readJson(response) {
   return json;
 }
 
-// Only static paths, validated policy and application UUIDs and bounded page
-// numbers enter the URL. No API-provided URLs, cursors or redirects are followed.
+// URL には固定パス、検証済みのポリシーとアプリの UUID、範囲内のページ番号だけを使う。
+// API が返す URL、カーソル、リダイレクトはたどらない。
 function reader(account, token, request, progress) {
   return async (stage, path) => {
     progress.stage = stage;
@@ -182,7 +182,7 @@ function workerMetadata(worker, trust) {
   return host;
 }
 
-// The public login check never forwards API credentials or follows redirects.
+// 公開ログイン経路の検査では API 認証情報を転送せず、リダイレクトもたどらない。
 async function login(host, request) {
   const response = await request(`https://${host}/`, {
     method: "GET",
@@ -233,9 +233,9 @@ function member(app, detail, id, google, host, account, trust) {
   return [host, app.name, app.id, worker, app.session_duration];
 }
 
-// Return only fixed reason codes and a non-credential digest for comparison.
-// A candidate alone is never a trusted declaration. Do not return the AUD,
-// emails, response body, credential, exception message or arbitrary API fields.
+// 固定の理由コードと、認証に使えない比較用ダイジェストだけを返す。
+// 候補だけでは信頼済みの宣言とみなさない。AUD、メールアドレス、応答本文、認証情報、
+// 例外メッセージ、API の任意のフィールドは返さない。
 export async function inspect(env, request, trust = trusted) {
   const progress = { stage: "CONTEXT" };
   try {
@@ -315,8 +315,8 @@ export async function inspect(env, request, trust = trusted) {
     progress.stage = "PUBLIC_LOGIN";
     await login(host, request);
     if (initial) {
-      // The token's independently reviewed scope is one Individual Access Policy.
-      // Never enumerate policies or use rules, counts or usage to infer identity.
+      // 別途確認済みのトークンの対象は Individual Access Policy 1件だけ。
+      // ポリシーを列挙せず、ルール、件数、利用状況からも同一性を推定しない。
       const { result: policy } = await get(
         "INITIAL_POLICY_READ",
         `access/policies/${id}`,

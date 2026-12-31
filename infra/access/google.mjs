@@ -1,4 +1,4 @@
-// Match the account-specific selector already reviewed in Flyers.
+// Flyers で確認済みのアカウント固有のセレクターと照合する。
 import { createHash } from "node:crypto";
 export function googleSelector(account, googleIdp) {
   return createHash("sha256")

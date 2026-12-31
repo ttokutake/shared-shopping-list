@@ -12,7 +12,7 @@ for (const width of [320, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
-    // Different releases never serve different bytes at the same immutable URL.
+    // リリースが変わっても、同じ immutable URL で異なるバイト列を配信しない。
     const previous = "/assets/index-Previous.js";
     let current = "";
     await page.route(
@@ -60,8 +60,8 @@ for (const width of [320, 390]) {
       await expect(element).toHaveCSS("overscroll-behavior-y", "auto");
       await expect(element).toHaveCSS("touch-action", "auto");
     }
-    // A synthetic drag cannot invoke browser chrome. It must reach the
-    // browser uncancelled and must not trigger any application navigation.
+    // 合成ドラッグではブラウザの UI を操作できない。アプリはイベントを
+    // キャンセルせずにブラウザに渡し、画面遷移も起こさない。
     expect(
       await main.evaluate((el) => {
         return ["touchstart", "touchmove", "touchend"].every((type, index) => {

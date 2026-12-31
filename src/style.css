@@ -37,8 +37,8 @@ fieldset {
 :where(.list-pane) button {
   scroll-margin-bottom: calc(var(--form-height, 0px) + 6px);
 }
-/* Keep the form in the page flow so the last row can scroll above it.
-   Safari can shrink and pan only the visual viewport for the keyboard. */
+/* 最終行をフォームより上までスクロールできるよう、フォームを通常のフローに残す。
+   Safari ではキーボード表示時に visual viewport だけが縮小・移動することがある。 */
 #add {
   position: sticky;
   bottom: 0;

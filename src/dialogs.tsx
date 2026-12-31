@@ -2,7 +2,7 @@ import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { normalizeName } from "./model.ts";
 
-// Keep Tab inside the modal even when the browser normally skips buttons.
+// 通常はボタンを飛ばすブラウザでも、Tab キーの移動先をモーダル内に限定する。
 function trapTab(e: KeyboardEvent<HTMLDialogElement>) {
   if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
@@ -44,7 +44,7 @@ export function NameEditor({
       if (author) edit.current?.focus({ preventScroll: true });
       setEditing(false);
       setError("");
-      // Only a first registration survives a brief page hide for the same owner.
+      // 画面が一時的に隠れても入力を保つのは、同じ利用者の初回登録時だけ。
       if (editing || author) setDraft("");
     }
   }, [open, author, editing]);

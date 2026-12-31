@@ -3,6 +3,6 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
-  // A CSS-only edit must not change the entry script's URL.
+  // CSS だけを変更しても、エントリースクリプトの URL は変えない。
   build: { modulePreload: false, manifest: true, cssCodeSplit: false },
 });

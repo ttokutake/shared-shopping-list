@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { localRuntime, members } from "./runtime.mjs";
 
-// Only this local entry supplies an Access context. Never bundled by Wrangler.
+// Access コンテキストを渡すのはこのローカル用エントリーだけ。Wrangler のバンドルには含めない。
 export function localEntry(test = false) {
   return `
 import worker from "./worker.js";

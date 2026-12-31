@@ -1,12 +1,12 @@
-// One item, initially added. A client can still send any revision it has seen.
-// Bound the search to two buy/undo cycles. Times are milliseconds since add.
+// 追加直後の品目1件から始める。クライアントは参照済みのどのリビジョンでも送信できる。
+// 探索は購入と取り消しの2サイクルまで。時刻は追加からの経過ミリ秒で表す。
 module item {
   pure val week = 7 * 24 * 60 * 60 * 1000
   var now: int
   var version: int
-  var bought: int  // -1 means unpurchased
+  var bought: int  // -1 は未購入
   var present: bool
-  var changed: bool  // a user change eligible for notification
+  var changed: bool  // 通知対象となる利用者の変更操作
   var event: { kind: str, seen: int }
   var wasPresent: bool
 
@@ -49,7 +49,7 @@ module item {
   val retention = (event.kind == "alarm") implies
     (not(changed) and (present == (wasPresent and (bought < 0 or now - bought < week))))
 
-  // A stale delete and the alarm for the first purchase must spare the second.
+  // 古いリビジョンでの削除も初回購入の Alarm も、2回目の購入を消してはならない。
   run repurchaseTest = init.then(send("buy", 0)).then(send("undo", 1))
     .then(alarm(1)).then(send("buy", 2))
     .then(send("undo", 1)).expect(bought == 1 and not(changed))

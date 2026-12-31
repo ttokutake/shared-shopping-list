@@ -26,8 +26,8 @@ function secure(res: Response, immutable = false) {
   headers.set("referrer-policy", "no-referrer");
   return new Response(res.body, { status: res.status, headers });
 }
-// Keep existing raw bindings (including local databases) stable. For a
-// production pin only the digest of the authenticated audience may match.
+// ローカル DB を含め、元の値を使う既存のバインディングは維持する。
+// 本番の固定値と照合できるのは認証済みの audience のダイジェストだけ。
 function matchesAudience(expected: string, actual: unknown) {
   if (!expected || typeof actual !== "string" || !actual) return false;
   if (!expected.startsWith("sha256:")) return actual === expected;
@@ -86,8 +86,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
       registration = await validate(input, Date.now());
       if (!registration) return new Response(null, { status: 400 });
     } else {
-      // Old open tabs cannot supply an author. Ask them to reload rather
-      // than guessing a name from the last recorded purchase.
+      // 旧版を開いたままのタブは追加者名を送れない。直近の購入記録から
+      // 名前を推測せず、再読み込みを求める。
       if ("kind" in input && input.kind === "add" && !("author" in input))
         return deny;
       if (!valid(input, Date.now())) return new Response(null, { status: 400 });

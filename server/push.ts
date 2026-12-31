@@ -2,7 +2,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import { day } from "../src/model.ts";
 import { allowed, type Device, type Registration } from "./subscription.ts";
 
-// The committed event is the source of truth. Network delivery can be retried.
+// 確定済みのイベントを正とし、ネットワーク送信は再試行できるようにする。
 export function nextRetry(
   status: number,
   attempts: number,
@@ -97,7 +97,7 @@ export class PushQueue {
     return "enabled";
   }
   enqueue(kind: EventKind, recipient: string, now: number) {
-    // Give concurrent commits one wake-up, without scheduling an already overdue alarm.
+    // 同時に確定した処理は1回の起動にまとめ、すでに時刻を過ぎた Alarm は予約しない。
     this.sql.exec(
       "INSERT INTO deliveries SELECT ?,endpoint,?,?,0,? FROM devices WHERE account=? AND until>?",
       crypto.randomUUID(),
@@ -144,7 +144,7 @@ export class PushQueue {
               JSON.stringify({ id, kind }),
               Math.ceil((Math.min(expires, until) - now) / 1000),
             );
-            // An opt-out while encrypting cancels the pending delivery.
+            // 暗号化中に購読を解除した場合は、保留中の配信を取り消す。
             if (
               !this.sql
                 .exec(
@@ -160,7 +160,7 @@ export class PushQueue {
             const response = await transport.request(endpoint, {
               ...init,
               method: "POST",
-              // Workers supports manual without a compatibility flag. Never follow Location.
+              // Workers では互換性フラグなしで manual を使える。Location は決してたどらない。
               redirect: "manual",
               signal: AbortSignal.timeout(4000),
             });
@@ -172,8 +172,8 @@ export class PushQueue {
         }
         const retry = nextRetry(status, attempts, Date.now(), expires);
         if (status === 404 || status === 410) {
-          // An opt-out removes the old delivery. A new subscription can
-          // reuse the endpoint and keys before the previous request finishes.
+          // 購読解除で古い配信を削除する。前のリクエストが完了する前に、新しい購読が
+          // 同じエンドポイントと鍵を再利用することがある。
           this.sql.exec(
             `DELETE FROM devices WHERE endpoint=? AND auth=? AND p256dh=?
              AND EXISTS (SELECT 1 FROM deliveries WHERE id=? AND endpoint=?)`,

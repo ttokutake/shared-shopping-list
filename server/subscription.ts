@@ -10,8 +10,8 @@ export type Registration = {
 
 export function allowed(endpoint: string) {
   if (typeof endpoint !== "string" || endpoint.length > 2048) return false;
-  // Match the raw URL as well as its canonical form. No alternate ports,
-  // credentials, escapes, query strings, fragments or arbitrary subdomains.
+  // 正規化後の URL と元の URL の両方を照合する。別ポート、認証情報、エスケープ、
+  // クエリ文字列、フラグメント、任意のサブドメインは認めない。
   return (
     /^https:\/\/(?:fcm\.googleapis\.com\/(?:fcm\/send|wp)|updates\.push\.services\.mozilla\.com\/wpush\/v[12]|web\.push\.apple\.com)\/[A-Za-z0-9_:-]{16,1900}$/.test(
       endpoint,

@@ -1,4 +1,4 @@
-// No fetch handler or cache. Navigation and every API request go through Access.
+// fetch ハンドラーもキャッシュも使わない。画面遷移とすべての API リクエストは Access を通る。
 const bodies = new Map([
   ["add", "品物が追加されました"],
   ["buy", "品物が購入済みになりました"],

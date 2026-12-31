@@ -1,4 +1,4 @@
-// Only the request builder is used. Delivery always goes through Workers fetch.
+// リクエストの組み立てだけに使う。送信には必ず Workers の fetch を使う。
 declare module "web-push" {
   export function generateRequestDetails(
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } },

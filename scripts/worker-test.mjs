@@ -156,7 +156,7 @@ test("workerd schedules the next real alarm, then physically deletes without HTT
       "ShoppingList",
       { name: "household" },
     );
-    // Move only the synthetic purchase close to expiry. Leave the runtime clock intact.
+    // ランタイムの時計は変えず、合成した購入データだけを期限切れ直前にする。
     const deadline = Date.now() + 1800;
     await sql.exec(
       "UPDATE items SET bought=? WHERE id=?",
@@ -167,8 +167,8 @@ test("workerd schedules the next real alarm, then physically deletes without HTT
     await send({ ...add, id: second, name: "パン" });
     const snapshot = await send({ kind: "buy", id: second, version: 0 });
     assert.equal(snapshot.items.length, 2);
-    // Simulate a previously scheduled one-day alarm. The persisted purchase
-    // is only a day old when it fires. A different row expires shortly after.
+    // 以前に予約した1日後の Alarm を再現する。発火時点では保存済みの購入から
+    // まだ1日しか経っていない。その直後に別の行が期限切れになる。
     const saved = deadline - 86400000;
     await sql.exec("UPDATE items SET bought=? WHERE id=?", saved, id);
     await sql.exec(
@@ -279,7 +279,7 @@ test("legacy required dates migrate on DO restart without losing rows or retry r
     const itemRows = "SELECT rowid,* FROM items ORDER BY rowid";
     const retries = await sql.exec(retryRows);
     const saved = await sql.exec(itemRows);
-    // Reproduce the stricter schema in this isolated test database.
+    // 隔離したテスト用データベースに、制約の厳しいスキーマを再現する。
     await sql.exec("ALTER TABLE items RENAME TO seed");
     await sql.exec(
       "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT, due TEXT NOT NULL, author TEXT, bought INTEGER, version INTEGER DEFAULT 0)",
@@ -675,7 +675,7 @@ test("FCM and Mozilla each receive one purchase and one return to the list, neve
       due: null,
     };
     await post("a", "/api/list", add);
-    // Both of the actor's devices must stay silent.
+    // 操作した本人の端末2台はどちらも通知を受け取らない。
     for (const device of devices)
       await post("b", "/api/push", {
         action: "enable",
@@ -693,9 +693,9 @@ test("FCM and Mozilla each receive one purchase and one return to the list, neve
       send("undo", 1),
       post("a", "/api/list", { kind: "delete", version: 0, id: add.id }),
     ]);
-    await send("undo", 1); // Replayed from an older tab.
+    await send("undo", 1); // 古いタブからの再送。
     await send("buy", 0);
-    const snapshot = await send("undo", 2); // Already unpurchased.
+    const snapshot = await send("undo", 2); // すでに未購入。
     assert.equal(snapshot.items.length, 1);
     assert.equal(snapshot.items[0].version, 2);
     assert.equal(snapshot.items[0].bought, null);
@@ -720,7 +720,7 @@ test("FCM and Mozilla each receive one purchase and one return to the list, neve
           : moz.read(row, vapid, "https://updates.push.services.mozilla.com");
       return { aud, event, payload: Buffer.from(row.payload) };
     });
-    // The undo is a new add notification, not a second item or a new wire format.
+    // 取り消しでは新たに add 通知を送る。品目は増やさず、通信形式も変えない。
     for (const kind of ["buy", "add"]) {
       const pair = received.filter(({ event }) => event.kind === kind);
       assert.equal(pair.length, 2);
@@ -868,7 +868,7 @@ test("names are validated item snapshots, not identity or permission to write", 
     await mf.dispose();
   }
 });
-// Previous release's opaque synthetic identifiers. Never pass these through HTTP.
+// 旧版のテスト用の不透明な識別子。HTTP 経由では渡さない。
 function legacyPin(i) {
   const hash = (...v) =>
     createHash("sha256").update(JSON.stringify(v)).digest("base64");
@@ -1027,8 +1027,8 @@ test("changed household blocks all use and queued deliveries", async () => {
   }
 });
 
-// A test-only DO reads the same isolated storage before and after the real
-// constructor fails. No alternate entry or inspection route ships in the bundle.
+// 実際のコンストラクターが失敗する前後で、テスト専用 DO が同じ隔離ストレージを読む。
+// 別のエントリーや検査用ルートは配信バンドルに含めない。
 test("a late migration failure rolls back the author rewrite, DDL and access pins", async () => {
   await mkdir("test-results", { recursive: true });
   const persist = await mkdtemp(resolve("test-results/rollback-"));
@@ -1078,7 +1078,7 @@ test("workerd sends the partner's purchase via fetch and never follows redirects
   const android = receiver();
   const endpoint = `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`;
   const requests = [];
-  // Intercept after the runtime has validated fetch options, never on the network.
+  // ランタイムが fetch オプションを検証した後に通信を捕捉し、ネットワークには出さない。
   const mf = pairedTest(vapid, async (request) => {
     const headers = {};
     for (const name of [

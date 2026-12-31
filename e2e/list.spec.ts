@@ -631,7 +631,7 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   await expect(name).toHaveCSS("width", "256px");
   await expect(name).toBeFocused();
   await page.screenshot({ path: info.outputPath("reduced.png") });
-  // Simulate Safari panning only the visual viewport while the layout remains tall.
+  // レイアウトの高さを保ったまま、Safari が visual viewport だけを移動する状況を再現する。
   await page.setViewportSize({ width: 390, height: 844 });
   await fits(844 - 12);
   await page.evaluate(() => {
@@ -786,7 +786,7 @@ test("resume events share in-flight requests and a push still refreshes after a 
   });
   await expect(page.locator("#name")).toBeEnabled();
   expect(calls).toEqual(["GET"]);
-  // The partner buys the item after the add commits, before its reply arrives.
+  // 追加の確定後、応答が届く前に相手が購入する。
   await page.route(
     "**/api/list",
     async (route) => {

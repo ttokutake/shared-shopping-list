@@ -99,7 +99,7 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("body")).toHaveAttribute("data-requested", "yes");
   await layout("on");
-  // The other account writes through the real route before the simulated push.
+  // 模擬プッシュの前に、別アカウントから実際のルート経由で書き込む。
   const id = crypto.randomUUID();
   const change = async (data: object) => {
     const response = await request.post("/api/list", {
@@ -117,7 +117,7 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
     due: null,
   });
   await expect(page.locator("li")).toHaveCount(0);
-  // Re-rendering a remote change must leave the draft and keyboard alone.
+  // 相手の変更を再描画しても、入力中の内容とキーボードの状態を保つ。
   await page.setViewportSize({ width: 320, height: 280 });
   const draft = page.getByLabel("品名");
   const due = page.getByLabel("いつまでに");

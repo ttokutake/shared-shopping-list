@@ -2,7 +2,7 @@ import type { SqlStorage, SyncKvStorage } from "@cloudflare/workers-types";
 
 export type Pin = { account: string; binding: string | null };
 
-// Current application schema. Existing data is upgraded below.
+// 現行のアプリスキーマ。既存データは後続の処理で移行する。
 function createTables(sql: SqlStorage) {
   sql.exec(`CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
@@ -36,7 +36,7 @@ function createTables(sql: SqlStorage) {
   sql.exec("CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries(due)");
 }
 
-// Run inside the DO's startup transaction, including KV and subscription cleanup.
+// KV と購読の整理も含め、DO の起動時トランザクション内で実行する。
 export function migrateSchema(
   sql: SqlStorage,
   kv: Pick<SyncKvStorage, "get" | "put">,
@@ -52,7 +52,7 @@ export function migrateSchema(
   const rebuild =
     hasAccount || columns.some((c) => c.name === "due" && c.notnull === 1);
 
-  // Resolve names while the old account links and profiles still exist.
+  // 旧アカウントとの紐付けとプロフィールが残っているうちに名前を確定する。
   if (hasAccount && legacy.length) {
     sql.exec(`UPDATE items SET author=COALESCE(
       (SELECT name FROM profiles WHERE account=items.author_account AND trim(name)<>''),
@@ -61,7 +61,7 @@ export function migrateSchema(
   if (rebuild) sql.exec("ALTER TABLE items RENAME TO legacy_items");
   createTables(sql);
   if (rebuild) {
-    // rowid is the insertion-order tiebreaker, including gaps after deletes.
+    // 同順位なら rowid で挿入順に並べる。削除による欠番もそのまま残す。
     const fields =
       "rowid,id,name,due,author,bought,version" +
       (hasMessage ? ",message" : "");
@@ -98,7 +98,7 @@ export function migrateSchema(
     kv.put("access", rows);
     sql.exec("DROP TABLE profiles");
   }
-  // Unproven endpoints cannot receive or transfer pending messages.
+  // 所有者を確認できないエンドポイントには保留中のメッセージを送信も移管もしない。
   const [a, b] = pins
     .filter((p) => p.binding && /^uid:[A-Za-z0-9+/]{43}=$/.test(p.account))
     .map((p) => p.account);

@@ -5,7 +5,7 @@ export function checked(ok) {
   if (!ok) throw new Error("STOP");
 }
 const own = (obj, key) => Object.hasOwn(obj, key);
-// Accept only explicit, bounded lifetimes from either Access resource.
+// どちらの Access リソースでも、明示された範囲内の有効期間だけを受け付ける。
 export function seconds(value) {
   if (typeof value !== "string") return null;
   const match = /^(?:(\d{1,3})h)?(?:(\d{1,5})m)?(?:(\d{1,7})s)?$/.exec(value);
@@ -17,7 +17,7 @@ export function seconds(value) {
   return n > 0 && n <= 744 * 3600 ? n : null;
 }
 
-// Reject unknown application and embedded policy fields, including on other Worker destinations.
+// 他の Worker 宛てでも、アプリや埋め込みポリシーに未知のフィールドがあれば拒否する。
 const booleans = new Set([
   "allow_authenticate_via_warp",
   "allow_iframe",
@@ -100,8 +100,8 @@ export function knownWorkerShape(app, link) {
   );
 }
 
-// The embedded policy is a read projection. Only known transport metadata
-// can be dropped; unknown authorization settings cannot be treated as noise.
+// 埋め込みポリシーは読み取り用に一部の項目を抽出したもの。既知の転送用メタデータだけを
+// 除外し、未知の認可設定は無視しない。
 function readTimestamp(value) {
   if (typeof value !== "string") return false;
   const parts =

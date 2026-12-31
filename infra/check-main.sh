@@ -32,7 +32,7 @@ for attempt in {1..60}; do
   esac
 done
 test "$result" = success
-# Reject a second publisher (Cloudflare Workers and Pages GitHub App).
+# 別の配信元（Cloudflare Workers and Pages GitHub App）があれば拒否する。
 test "$(gh api "$repo/commits/$GITHUB_SHA/check-runs?app_id=85455&filter=all" --jq .total_count)" = 0
 test "$(gh api "$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
 echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"

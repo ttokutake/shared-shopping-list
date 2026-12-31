@@ -95,7 +95,7 @@ it("replays Quint's repurchase trace against SQLite, including physical expiry",
       "--out-itf",
       trace,
     ]);
-    // ITF integers are encoded as { "#bigint": "..." }. These fit in JS.
+    // ITF の整数は { "#bigint": "..." } で表す。ここで扱う値は JS で表現できる。
     const { states } = JSON.parse(readFileSync(trace, "utf8"), (_, v) =>
       v?.["#bigint"] === undefined ? v : Number(v["#bigint"]),
     );

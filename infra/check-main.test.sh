@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# No credentials or network. Both executables are in-process shell fixtures.
+# 認証情報も通信も使わず、両コマンドの動作を同じシェル内の関数で再現する。
 git() {
   case "$*" in
     "rev-parse HEAD") echo "$GITHUB_SHA" ;;
