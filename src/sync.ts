@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { type Change, normalizeName, type Snapshot } from "./model.ts";
 
 type View = {
@@ -20,7 +20,7 @@ function readName(owner: string) {
   }
 }
 
-// One request coordinator per mounted list. Mark writes pending synchronously,
+// One request coordinator per page. Mark writes pending synchronously,
 // even if several events arrive before React commits the next render.
 function createList() {
   let notify: (() => void) | undefined;
@@ -160,62 +160,43 @@ function createList() {
   }
   function subscribe(listener: () => void) {
     notify = listener;
-    const events = new AbortController();
-    const options = { signal: events.signal };
-    document.addEventListener(
-      "visibilitychange",
-      () => (document.hidden ? hide() : resume()),
-      options,
-    );
-    window.addEventListener("storage", storage, options);
-    window.addEventListener("pagehide", hide, options);
-    window.addEventListener(
-      "pageshow",
-      (e) => {
-        if (e.persisted) resume();
-      },
-      options,
-    );
-    window.addEventListener(
-      "online",
-      () => {
-        if (pending || document.hidden) return;
-        if (active) reconnected = true;
-        else void sync();
-      },
-      options,
-    );
-    navigator.serviceWorker?.addEventListener(
-      "message",
-      (event) => {
-        if (
-          event.origin !== location.origin ||
-          event.data !== "list-changed" ||
-          document.hidden ||
-          (pending && !active)
-        )
-          return;
-        // A push must never abort an in-flight purchase or retry a failed submission.
-        if (active) refreshRequested = true;
-        else void sync();
-      },
-      options,
-    );
-    void sync();
     return () => {
       notify = undefined;
-      events.abort();
-      clearTimeout(poll);
-      active?.abort();
-      active = undefined;
     };
   }
+  // One list for the page. Start the initial read before React mounts.
+  document.addEventListener("visibilitychange", () =>
+    document.hidden ? hide() : resume(),
+  );
+  window.addEventListener("storage", storage);
+  window.addEventListener("pagehide", hide);
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) resume();
+  });
+  window.addEventListener("online", () => {
+    if (pending || document.hidden) return;
+    if (active) reconnected = true;
+    else void sync();
+  });
+  navigator.serviceWorker?.addEventListener("message", (event) => {
+    if (
+      event.origin !== location.origin ||
+      event.data !== "list-changed" ||
+      document.hidden ||
+      (pending && !active)
+    )
+      return;
+    // A push must never abort an in-flight purchase or retry a failed submission.
+    if (active) refreshRequested = true;
+    else void sync();
+  });
+  void sync();
   return { subscribe, snapshot: () => view, save, submit, retry, now };
 }
 
+const { subscribe, snapshot, save, submit, retry, now } = createList();
+
 export function useList() {
-  const [{ subscribe, snapshot, save, submit, retry, now }] =
-    useState(createList);
   const view = useSyncExternalStore(subscribe, snapshot);
   return { ...view, save, submit, retry, now };
 }
