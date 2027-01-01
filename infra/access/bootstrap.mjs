@@ -14,7 +14,7 @@ const record = (value) =>
   !!value && Object.getPrototypeOf(value) === Object.prototype;
 const unique = (values) => new Set(values).size === values.length;
 
-export function context(env) {
+function context(env) {
   const push = env.GITHUB_EVENT_NAME === "push";
   const workflow = push ? "ci" : "access-audit";
   checked(
