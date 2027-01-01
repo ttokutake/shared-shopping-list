@@ -11,7 +11,7 @@
     "dev:seed": "node scripts/seed.mjs",
     "build": "vite build && node scripts/build.mjs",
     "lint": "biome ci .",
-    "typecheck": "tsc --noEmit && tsc -p server",
+    "typecheck": "tsc && tsc -p server",
     "check:files": "knip --files",
     "check": "pnpm lint && pnpm check:files && pnpm typecheck",
     "test": "pnpm test:model && vitest run tests",

@@ -81,7 +81,7 @@ function knownOption(key, value) {
   );
 }
 
-export function knownWorkerShape(app, link) {
+function knownWorkerShape(app, link) {
   return (
     Object.entries(app).every(
       ([key, value]) => core.has(key) || knownOption(key, value),
