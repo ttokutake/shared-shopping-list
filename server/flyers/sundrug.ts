@@ -47,7 +47,7 @@ export function checkRobots(text: string) {
 
 // 公式の掲載順で最初の有効な号を選ぶ。画像の URL は生成せず、実際のリンクだけを使う。
 export function sundrug(html: string, now: Date) {
-  const source = html.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const source = html.split(/<!--[\s\S]*?(?:-->|$)/g).join("\n");
   const shop = source.indexOf("浦和店");
   const nearby = source.indexOf("最寄り駅", shop);
   const offset = nearby < 0 ? shop : nearby;
@@ -60,31 +60,42 @@ export function sundrug(html: string, now: Date) {
   const images = new Set<string>();
   let selected = "";
   let label = "";
-  let previous = 0;
   let dated = false;
-  for (const match of section.matchAll(/<a\s[^<>]*>/gi)) {
-    const text = section
-      .slice(previous, match.index)
-      .replace(/<[^<>]*>/g, "")
-      .trim();
-    previous = match.index + match[0].length;
-    const url = /\shref\s*=\s*["']([^"']+)["']/i.exec(match[0])?.[1];
+  let hasContent = false;
+  const parts: string[] = [];
+  // 日付はタグ間のテキストだけから読む。属性内の日付やコメントは対象外。
+  for (const [token, tag, text] of section.matchAll(
+    /<([\w-]+)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'<>])*>|<\/[\w-]+\s*>|([^<]+)/g,
+  )) {
+    if (text?.trim()) {
+      hasContent = true;
+      parts.push(text);
+    }
+    if (tag?.toLowerCase() !== "a") continue;
+    hasContent = true;
+    const dates = period(parts.join(""), now);
+    parts.length = 0;
+    let url = "";
+    for (const [, name, value] of token.matchAll(
+      /\s([\w:-]+)\s*=\s*("[^"]*"|'[^']*')/g,
+    )) {
+      if (name.toLowerCase() === "href") {
+        url = value.slice(1, -1);
+        break;
+      }
+    }
     if (!url) continue;
     const page = sundrugPage(url);
     if (!page || (selected && selected !== page.issue)) continue;
     dated = true;
     if (+now < page.startsAt || +now >= page.endsAt) continue;
-    const dates = period(text, now);
     if (dates?.label !== page.label) throw Error("Inconsistent dates");
     selected = page.issue;
     label = page.label;
     images.add(url);
     if (images.size === 2) break;
   }
-  if (
-    !dated &&
-    (/<a\s/i.test(section) || section.replace(/<[^<>]*>/g, "").trim())
-  ) {
+  if (!dated && hasContent) {
     // 有効なリンクがない場合も、形式変更や取得失敗を「掲載なし」と断定しない。
     throw Error("No verified issue");
   }

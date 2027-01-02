@@ -367,9 +367,15 @@ test("サンドラッグは公開ページの浦和店・掲載日・実リン�
   expect((await (await visit()).json()).images).toEqual([]);
   for (section of [
     entry(url.replace("471_", "472_")),
+    entry(url)
+      .replace("<a href=", "<a title=' href=")
+      .replace('jpg">', 'jpg"\' href="/other">'),
     entry(url.replace("ct.", "fake.")),
     entry(`${url}?query=1`),
     entry(url).replace("29日", "28日"),
+    entry(url)
+      .replace("<p>", '<p title="12月29日～01月03日">')
+      .replace("29日(火)", "28日(火)"),
     entry(url.replace("20261229", "20261131")),
   ])
     expect((await visit()).status).toBe(503);
