@@ -20,6 +20,7 @@ const origins = {
   inageya: "いなげや公式・スマホ版",
   yokado: "イトーヨーカドー公式",
   fuji: "浦和コルソ公式",
+  sundrug: "サンドラッグ公式",
   garden: "公式配信「未来のチラシ」",
 };
 function Viewer({ url, title }: { url: string; title: string }) {
@@ -88,32 +89,12 @@ function Shop({
   onPeriod: (period: string) => void;
 }) {
   const { id, name, branch } = stores[visit.index];
-  const { issue, viewer, period, pages, error, failed } = useFlyer(
+  const { issue, viewer, period, pages, notice, error, failed } = useFlyer(
     id,
     visit.refresh,
     visit.selected,
   );
   const title = `${name} ${branch}`;
-  if (id === "sundrug")
-    return (
-      <article id="shop" aria-labelledby="store-name">
-        <div className="source">
-          <div>
-            <h2 id="store-name">{title}</h2>
-            <p>イトーヨーカドー浦和店1階</p>
-          </div>
-          <a id="official" href={sources.sundrug} rel="noreferrer">
-            公式で開く
-          </a>
-        </div>
-        <div id="scene" aria-hidden="true">
-          <Market />
-        </div>
-        <p id="notice">
-          掲載があるときは公式ページの「チラシ」欄で確認できます。
-        </p>
-      </article>
-    );
   const label = origins[id];
   const url = issue?.pdf ?? sources[id];
   const themes = id === "garden" ? gardenThemes(new Date()) : [];
@@ -148,14 +129,18 @@ function Shop({
               ))}
           </p>
         </div>
-        <a id="official" href={url}>
+        <a id="official" href={url} rel="noreferrer">
           {issue ? "公式PDF" : "公式で開く"}
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M5 19 19 5M6 5h13v13" />
           </svg>
         </a>
       </div>
-      {error ? (
+      {notice ? (
+        <p id="notice" role="status">
+          {notice}
+        </p>
+      ) : error ? (
         <div id="alternative">
           <div id="scene" aria-hidden="true">
             <Market />
@@ -244,25 +229,23 @@ export default function Flyers() {
   }, [visit, show]);
   return (
     <div className="today">
-      {store.id !== "sundrug" && (
-        <button
-          type="button"
-          id="refresh"
-          aria-label="更新"
-          title="更新"
-          aria-busy={refreshing}
-          disabled={loading}
-          onClick={() => show(active, true, periodRef.current?.value)}
-        >
-          {refreshing ? (
-            <span className="spinner" aria-hidden="true" />
-          ) : (
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6" />
-            </svg>
-          )}
-        </button>
-      )}
+      <button
+        type="button"
+        id="refresh"
+        aria-label="更新"
+        title="更新"
+        aria-busy={refreshing}
+        disabled={loading}
+        onClick={() => show(active, true, periodRef.current?.value)}
+      >
+        {refreshing ? (
+          <span className="spinner" aria-hidden="true" />
+        ) : (
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6" />
+          </svg>
+        )}
+      </button>
       <div className="store-picker">
         <label htmlFor="store">店舗</label>
         <select
@@ -273,7 +256,6 @@ export default function Flyers() {
           {stores.map(({ id, name }) => (
             <option key={id} value={id}>
               {name}
-              {id === "sundrug" && "（公式）"}
             </option>
           ))}
         </select>

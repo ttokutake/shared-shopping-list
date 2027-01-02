@@ -96,7 +96,12 @@ export async function serveListing(req: Request) {
     }
     if (
       req.method !== "GET" ||
-      !["/listing/yaoko", "/listing/yokado", "/listing/inageya"].includes(path)
+      ![
+        "/listing/yaoko",
+        "/listing/yokado",
+        "/listing/inageya",
+        "/listing/sundrug",
+      ].includes(path)
     )
       return deny();
     return Response.json(await readListing(path, AbortSignal.timeout(9000)), {

@@ -5,6 +5,7 @@ import {
   imagePattern,
   type Listing,
   revisitMs,
+  sundrugPage,
   verticalViewer,
   yaokoImage,
 } from "./official";
@@ -24,6 +25,7 @@ type Flyer = {
   period?: string;
   pages?: Pages;
   error?: string;
+  notice?: string;
 };
 
 const recent = new Map<string, Listing>();
@@ -55,7 +57,7 @@ async function listing(id: string, signal: AbortSignal, refresh: boolean) {
   return (await response.json()) as Listing;
 }
 
-function watchFujiEnd(
+function watchEnd(
   endsAt: number,
   controller: AbortController,
   expire: () => void,
@@ -72,7 +74,6 @@ function watchFujiEnd(
       return;
     }
     controller.abort();
-    forgetFuji();
     expire();
   };
   signal.addEventListener("abort", () => clearTimeout(deadline), {
@@ -107,12 +108,13 @@ async function loadFuji(
   }
   const endsAt = Number(response.headers.get("X-Flyer-Ends-At"));
   if (!Number.isSafeInteger(endsAt) || endsAt <= 0) throw Error();
-  watchFujiEnd(endsAt, controller, () =>
+  watchEnd(endsAt, controller, () => {
+    forgetFuji();
     show({
       error:
         "このチラシの掲載期間は終了しました。「更新」で新しいチラシを確認できます。",
-    }),
-  );
+    });
+  });
   if (signal.aborted) return;
   const period = response.headers.get("X-Flyer-Period") ?? "";
   const issue = {
@@ -150,7 +152,7 @@ export function useFlyer(id: Store["id"], refresh: boolean, selected?: string) {
   // 版が一致する 204 応答に備え、検証済みの先頭ページを短時間だけ保持できるように、
   // React が canvas を取り除く前に文書を閉じる。
   useLayoutEffect(() => {
-    if (id === "garden" || id === "sundrug") return;
+    if (id === "garden") return;
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
@@ -160,23 +162,39 @@ export function useFlyer(id: Store["id"], refresh: boolean, selected?: string) {
       const { period, viewer, images } = data;
       if (id === "inageya" && viewer && verticalViewer(viewer))
         return show({ period, viewer });
-      if (
-        (id === "yokado" || id === "yaoko") &&
-        images?.length &&
-        images.every((s) =>
-          (id === "yaoko" ? yaokoImage : imagePattern).test(s),
+      if (!Array.isArray(images)) throw Error();
+      if (id === "sundrug") {
+        if (images.length === 0 && period === "")
+          return show({ notice: "現在掲載中のチラシはありません。" });
+        const now = Date.now();
+        const first = sundrugPage(images[0]);
+        if (
+          !first ||
+          now < first.startsAt ||
+          now >= first.endsAt ||
+          images.length > 2 ||
+          first.label !== period ||
+          !images.every((url) => sundrugPage(url)?.issue === first.issue)
         )
-      ) {
-        const remaining = (data.reuseUntil ?? 0) - Date.now();
-        if (remaining > 0 && remaining <= revisitMs) {
-          recent.set(id, data);
-          window.setTimeout(() => {
-            if (recent.get(id) === data) recent.delete(id);
-          }, remaining);
-        }
-        return show({ period, pages: images });
+          throw Error();
+        watchEnd(first.endsAt, controller, () =>
+          show({ notice: "このチラシの掲載期間は終了しました。" }),
+        );
+        if (signal.aborted) return;
+      } else {
+        if (id !== "yokado" && id !== "yaoko") throw Error();
+        const pattern = id === "yaoko" ? yaokoImage : imagePattern;
+        if (!images.length || !images.every((url) => pattern.test(url)))
+          throw Error();
       }
-      throw Error();
+      const remaining = (data.reuseUntil ?? 0) - Date.now();
+      if (remaining > 0 && remaining <= revisitMs) {
+        recent.set(id, data);
+        window.setTimeout(() => {
+          if (recent.get(id) === data) recent.delete(id);
+        }, remaining);
+      }
+      show({ period, pages: images });
     }
     void load().catch(() => {
       if (signal.aborted) return;

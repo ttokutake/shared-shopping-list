@@ -36,6 +36,8 @@ for (const [width, height] of [
     const yaokoBase = "https://yap-pd.yaoko-net.com/assets/flyer/10/";
     await page.route("**/*", (route) => {
       const url = route.request().url();
+      if (url === `${baseURL}/listing/sundrug`)
+        return route.fulfill({ json: { period: "", images: [] } });
       if (url === `${baseURL}/listing/yaoko`) {
         yaokoLoads++;
         return route.fulfill({
@@ -90,7 +92,7 @@ for (const [width, height] of [
       "富士ガーデン",
       "ヤオコー",
       "いなげや",
-      "サンドラッグ（公式）",
+      "サンドラッグ",
     ]);
     expect(
       await picker.evaluate((el) => el.getBoundingClientRect().height),
@@ -168,8 +170,12 @@ for (const [width, height] of [
         );
       }
       if (store.id === "sundrug") {
+        await expect(page.locator("#notice")).toHaveText(
+          "現在掲載中のチラシはありません。",
+        );
+        await expect(page.locator("#refresh")).toBeEnabled();
         await expect(
-          page.locator("#refresh, #view, #reason, .today .spinner"),
+          page.locator("#view, #reason, .today .spinner"),
         ).toHaveCount(0);
         await expect(page.locator("#official")).toHaveAttribute(
           "rel",
@@ -647,47 +653,92 @@ test("同じ店舗では再取得せず、URL変更とキーボード移動で�
   ]);
 });
 
-test("サンドラッグは選択とタブ復帰で外部通信せず、操作時だけ浦和店の公式ページを開く", async ({
-  page,
-  baseURL,
-}) => {
-  const requests: string[] = [];
-  page.on("request", (req) => {
-    const url = new URL(req.url());
-    if (url.origin !== baseURL || url.pathname.startsWith("/listing/"))
-      requests.push(req.url());
+test.describe("サンドラッグ", () => {
+  // 再読み込み後も、掲載情報と画像をブラウザの経路上で合成データに置き換える。
+  test.use({ serviceWorkers: "block" });
+  test("選択後に公式の紙面を1面ずつ開き、期限後と不正なリンクでは取得しない", async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    const end = Date.parse("2026-12-31T00:00:00+09:00");
+    await page.clock.install({ time: end - 120000 });
+    const requests: string[] = [];
+    page.on("request", (req) => {
+      const url = new URL(req.url());
+      if (url.origin !== baseURL || url.pathname.startsWith("/listing/"))
+        requests.push(req.url());
+    });
+    const url = "https://sundrug-online.com/blogs/search-store/471/";
+    const endpoint = `${baseURL}/listing/sundrug`;
+    const front =
+      "https://ct.sundrug.co.jp/sd/store/pdf/471_20261221_20261230_01.jpg";
+    const back = front.replace("01.jpg", "02.jpg");
+    let images = [front, back];
+    await page.route(endpoint, (r) =>
+      r.fulfill({ json: { period: "12/21〜12/30", images } }),
+    );
+    await page.route("https://ct.sundrug.co.jp/**", (r) =>
+      r.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1300"/>',
+      }),
+    );
+    await page.route(url, (r) =>
+      r.fulfill({ contentType: "text/html", body: "<h1>店舗ページ</h1>" }),
+    );
+    await page.goto("/");
+    await page.locator("#display").fill("あおい");
+    await page.locator("#save").click();
+    await page.getByLabel("品名").fill("せっけん");
+    expect(requests).toEqual([]);
+    const opening = page.waitForRequest(front);
+    await page.evaluate(() => {
+      location.hash = "sundrug";
+    });
+    const picker = page.getByRole("combobox", { name: "店舗" });
+    await expect(picker).toHaveValue("sundrug");
+    await expect(page.locator("#shop h2")).toHaveText("サンドラッグ 浦和店");
+    await expect(page.locator("#origin")).toContainText("12/21〜12/30");
+    expect((await opening).headers().referer).toBeUndefined();
+    await expect(page.locator("#controls")).toBeVisible();
+    expect(requests).toEqual([endpoint, front]);
+    await page.locator("#next").click();
+    await expect(page.locator("#view img")).toHaveAttribute("src", back);
+    await page.locator("#bigger").click();
+    await expect(page.locator("#fit")).toHaveText("150%");
+    expect(requests).toEqual([endpoint, front, back]);
+    requests.length = 0;
+    await page.locator("#hub-0").click();
+    await expect(page.getByLabel("品名")).toHaveValue("せっけん");
+    expect(requests).toEqual([]);
+    await page.locator("#hub-1").click();
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(picker).toHaveValue("sundrug");
+      await expect(page.locator("#controls")).toBeVisible();
+      await expect(page.locator("#view img")).toHaveAttribute("src", front);
+      // ブラウザ内で既に表示した画像を再利用する場合がある。
+      expect([[endpoint], [endpoint, front]]).toContainEqual(requests);
+      requests.length = 0;
+    }
+    await page.clock.pauseAt(end - 60000);
+    await page.clock.fastForward(61000);
+    await expect(page.locator("#view")).toHaveCount(0);
+    await expect(page.locator("#notice")).toContainText(
+      "掲載期間は終了しました",
+    );
+    expect(requests).toEqual([]);
+    images = [front.replace("471_", "472_")];
+    await page.locator("#refresh").click();
+    await expect(page.locator("#reason")).toContainText("確認できませんでした");
+    expect(requests).toEqual([endpoint]);
+    const request = page.waitForRequest(url);
+    await page.getByRole("link", { name: "公式で開く" }).click();
+    expect((await request).headers().referer).toBeUndefined();
+    expect(requests).toEqual([endpoint, url]);
   });
-  const url = "https://sundrug-online.com/blogs/search-store/471/";
-  await page.route(url, (r) =>
-    r.fulfill({ contentType: "text/html", body: "<h1>店舗ページ</h1>" }),
-  );
-  await page.goto("/");
-  await page.locator("#display").fill("あおい");
-  await page.locator("#save").click();
-  await page.getByLabel("品名").fill("せっけん");
-  expect(requests).toEqual([]);
-  await page.evaluate(() => {
-    location.hash = "sundrug";
-  });
-  const picker = page.getByRole("combobox", { name: "店舗" });
-  await expect(picker).toHaveValue("sundrug");
-  await expect(page.locator("#shop h2")).toHaveText("サンドラッグ 浦和店");
-  await page.locator("#hub-0").click();
-  await expect(page.getByLabel("品名")).toHaveValue("せっけん");
-  await page.locator("#hub-1").click();
-  await expect(picker).toHaveValue("sundrug");
-  await page.reload();
-  await expect(picker).toHaveValue("sundrug");
-  await expect(
-    page.locator("#refresh, #view, #reason, .today .spinner"),
-  ).toHaveCount(0);
-  expect(requests).toEqual([]);
-  const request = page.waitForRequest(url);
-  await page.getByRole("link", { name: "公式で開く" }).click();
-  expect((await request).headers().referer).toBeUndefined();
-  expect(requests).toEqual([url]);
 });
-
 test("買い物中はチラシを取得せず、戻る時に1回同期し同じ利用者の下書きを保つ", async ({
   page,
 }, info) => {

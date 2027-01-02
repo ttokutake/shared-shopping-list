@@ -26,7 +26,7 @@ function secure(res: Response, immutable = false, etag?: string) {
   headers.set("x-content-type-options", "nosniff");
   headers.set(
     "content-security-policy",
-    "default-src 'self'; img-src 'self' data: https://content.hatobase.jp/flyer_details/ https://yap-pd.yaoko-net.com/assets/flyer/; frame-src https://www.mirainochirashi.net/shellgarden/ https://inageya-web.net; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'",
+    "default-src 'self'; img-src 'self' data: https://content.hatobase.jp/flyer_details/ https://yap-pd.yaoko-net.com/assets/flyer/ https://ct.sundrug.co.jp/sd/store/pdf/; frame-src https://www.mirainochirashi.net/shellgarden/ https://inageya-web.net; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'",
   );
   headers.set("referrer-policy", "no-referrer");
   return new Response(res.body, { status: res.status, headers });
