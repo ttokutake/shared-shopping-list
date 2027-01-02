@@ -29,11 +29,15 @@ test("一覧の読み込み中だけ同じ位置で回転し、動きを減ら�
   const position = () =>
     ring.evaluate((el: HTMLElement) => [el.offsetLeft, el.offsetTop]);
   const initial = await position();
+  await page.setViewportSize({ width: 568, height: 320 });
+  const landscape = await position();
   await expect.poll(() => !!script).toBe(true);
   await script?.continue();
   await expect(page.getByRole("main")).toBeVisible();
   await expect(ring).toBeVisible();
-  expect(await position()).toEqual(initial);
+  await expect.poll(position).toEqual(landscape);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect.poll(position).toEqual(initial);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(ring).toHaveCSS("animation-name", "none");
   await expect(ring).toBeVisible();

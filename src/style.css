@@ -393,6 +393,12 @@ body:has(#name-dialog[open]) .spinner {
   }
 }
 
+/* 起動前の余白も横向きなどの低い画面では .compact に揃える。 */
+@media (height < 400px) {
+  div.list-pane {
+    padding-top: 6px;
+  }
+}
 .compact {
   .list-pane {
     padding-top: 6px;
