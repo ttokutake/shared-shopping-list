@@ -70,9 +70,14 @@ h1,
   gap: 6px;
 }
 header {
-  flex-wrap: wrap;
   margin-bottom: 14px;
   color: var(--green);
+}
+/* 幅の広い書体でも、見出しの折り返しをボタンの段落ちより優先する。 */
+@media (width < 320px) {
+  header {
+    flex-wrap: wrap;
+  }
 }
 /* 起動前も見出しの高さを確保し、リングの位置を揃える。 */
 .header-space {
@@ -114,7 +119,7 @@ h1 img {
   }
   .header-actions button:is(#edit-name, #push) {
     min-width: 62px;
-    padding-inline: 4px;
+    padding-inline: 2px;
   }
 }
 fieldset,
