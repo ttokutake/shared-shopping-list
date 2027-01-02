@@ -1,7 +1,8 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import logo from "../public/icon-192.png?inline";
 import { NameEditor, RemoveButton } from "./dialogs.tsx";
+// 見出しだけは icon-192.png を128色に圧縮して埋め込み、画像の追加取得を避ける。
+import logo from "./logo.webp?inline";
 import { day, type Item, purchaseRetention, today, visible } from "./model.ts";
 import { useNotifications } from "./notifications.ts";
 import { useList } from "./sync.ts";

@@ -1,11 +1,13 @@
 :root {
   font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
-  color: #20372e;
-  --page: #f6f7f2;
+  --ink: #402939;
+  color: var(--ink);
+  --page: #fffbfc;
   background: var(--page);
-  --green: #10634d;
-  --muted: #617269;
-  --line: #dce3dd;
+  --rose: #ac365f;
+  --soft: #fbe6ee;
+  --muted: #705865;
+  --line: #ecdfe5;
   --left: max(16px, env(safe-area-inset-left));
   --right: max(16px, env(safe-area-inset-right));
   --bottom-inset: env(safe-area-inset-bottom, 0px);
@@ -71,7 +73,7 @@ h1,
 }
 header {
   margin-bottom: 14px;
-  color: var(--green);
+  color: var(--rose);
 }
 /* 幅の広い書体でも、見出しの折り返しをボタンの段落ちより優先する。 */
 @media (width < 320px) {
@@ -127,7 +129,7 @@ ul {
   border: 1px solid var(--line);
   background: white;
   border-radius: 18px;
-  box-shadow: 0 3px 8px #23412b05;
+  box-shadow: 0 3px 8px #40293905;
 }
 fieldset {
   /* タブの高さと上余白・境界、フォームの上下余白を確保する。 */
@@ -163,7 +165,7 @@ input {
   margin-top: 6px;
   background: white;
   color: inherit;
-  border: 1px solid #c6d2ca;
+  border: 1px solid #ccb6c2;
   padding: 8px 11px;
   font-size: 16px;
   font-weight: 400;
@@ -172,7 +174,7 @@ button {
   cursor: pointer;
   font-size: 15px;
   font-weight: 650;
-  background: var(--green);
+  background: var(--rose);
   color: white;
   border: 0;
 }
@@ -189,7 +191,7 @@ button:disabled {
   filter: brightness(0.94);
 }
 :focus-visible {
-  outline: 3px solid #389981;
+  outline: 3px solid #9751b3;
   outline-offset: 2px;
 }
 .header-actions[hidden] {
@@ -218,8 +220,8 @@ button:disabled {
   min-height: 44px;
 }
 .hub-tabs [aria-selected="true"] {
-  color: var(--green);
-  background: #dcefe4;
+  color: var(--rose);
+  background: var(--soft);
 }
 .header-actions {
   margin-inline-start: auto;
@@ -230,11 +232,11 @@ button:disabled {
   min-width: 70px;
   padding: 0 7px;
   border: 1px solid var(--line);
-  color: var(--green);
+  color: var(--rose);
   background: white;
 }
 #push[aria-pressed="true"] {
-  background: #dcefe4;
+  background: var(--soft);
 }
 #push-status:not(:empty) {
   font-size: 13px;
@@ -247,8 +249,8 @@ h2 {
 }
 h2 span {
   font-size: 13px;
-  background: #dcefe4;
-  color: #175943;
+  background: var(--soft);
+  color: var(--rose);
   padding: 2px 9px;
   border-radius: 16px;
 }
@@ -281,14 +283,14 @@ time {
   color: #aa431d;
 }
 .toggle {
-  background: #e1f3e9;
-  color: var(--green);
+  background: var(--soft);
+  color: var(--rose);
   padding: 0 16px;
 }
 .remove {
   width: 44px;
   background: transparent;
-  color: #738178;
+  color: var(--muted);
 }
 .remove svg {
   width: 19px;
@@ -305,7 +307,7 @@ time {
 .done ul,
 .done h2 span,
 .done .toggle {
-  background: #edf0eb;
+  background: #efe8ec;
   color: var(--muted);
 }
 .done strong {
@@ -313,7 +315,7 @@ time {
   font-weight: 500;
 }
 .done .toggle {
-  border: 1px solid #cbd4cc;
+  border: 1px solid #ccb6c2;
 }
 #message:not(:empty) {
   text-align: center;
@@ -334,8 +336,8 @@ time {
   vertical-align: middle;
   width: 16px;
   height: 16px;
-  border: 2px solid #10634d33;
-  border-top-color: var(--green);
+  border: 2px solid #ac365f33;
+  border-top-color: var(--rose);
   border-radius: 50%;
 }
 body:has(#name-dialog[open]) .spinner {
@@ -403,7 +405,7 @@ body:has(#name-dialog[open]) .spinner {
   align-items: center;
   margin-top: 6px;
   border-radius: 10px;
-  border: 1px solid #c6d2ca;
+  border: 1px solid #ccb6c2;
 }
 .picker {
   position: relative;
@@ -417,7 +419,7 @@ body:has(#name-dialog[open]) .spinner {
 }
 .picker svg {
   width: 18px;
-  color: var(--green);
+  color: var(--rose);
 }
 #due {
   position: absolute;
@@ -524,11 +526,11 @@ dialog {
   border-radius: 18px;
   color: inherit;
   background: white;
-  box-shadow: 0 14px 52px #052c2033;
+  box-shadow: 0 14px 52px #40293933;
   overscroll-behavior: contain;
 }
 dialog::backdrop {
-  background: #10291f66;
+  background: #27132261;
 }
 #profile,
 #delete-dialog {
@@ -537,7 +539,7 @@ dialog::backdrop {
 #profile-title,
 #delete-title {
   font-size: 20px;
-  color: var(--green);
+  color: var(--rose);
   margin: 0 0 16px;
 }
 #name-error {
@@ -555,7 +557,7 @@ dialog::backdrop {
 }
 #cancel,
 #keep {
-  color: var(--green);
+  color: var(--rose);
   background: transparent;
   padding: 0 12px;
 }
