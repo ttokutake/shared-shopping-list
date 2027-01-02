@@ -318,7 +318,14 @@ test("two screens, lost response, purchase, undo and delete", async ({
     await expect(add).toHaveCSS("height", "46px");
     await expect(add.locator("svg")).toHaveAttribute("aria-hidden", "true");
     expect(bounds.width).toBeLessThanOrEqual(700);
-    expect(bounds.bottom).toBe(844 - 12);
+    const tabs = p.getByRole("tablist", { name: "Shopping Hub" });
+    await expect(tabs).toBeInViewport({ ratio: 1 });
+    const bar = await tabs.evaluate((el) =>
+      el.getBoundingClientRect().toJSON(),
+    );
+    expect(bar.width).toBeLessThanOrEqual(700);
+    expect(bar.top).toBeGreaterThan(bounds.bottom);
+    expect(bar.bottom).toBe(844 - 6);
     await p.screenshot({ path: info.outputPath(`${label}.png`) });
   }
   await a.setViewportSize({ width: 320, height: 640 });
@@ -550,13 +557,21 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   const name = page.getByLabel("品名");
   const add = form.getByRole("button", { name: "追加", exact: true });
   const last = page.getByRole("button", { name: "取り消す" });
+  const tabs = page.getByRole("tablist", { name: "Shopping Hub" });
   const fits = async (bottom: number) => {
     await expect
       .poll(() =>
-        form.evaluate((el) => Math.round(el.getBoundingClientRect().bottom)),
+        tabs.evaluate((el) => Math.round(el.getBoundingClientRect().bottom)),
       )
       .toBe(bottom);
-    for (const field of [name, page.getByLabel("いつまでに"), add])
+    const bar = await tabs.evaluate((el) =>
+      el.getBoundingClientRect().toJSON(),
+    );
+    expect(bar.height).toBeGreaterThanOrEqual(44);
+    expect(
+      await form.evaluate((el) => el.getBoundingClientRect().bottom),
+    ).toBeLessThan(bar.top);
+    for (const field of [name, page.getByLabel("いつまでに"), add, tabs])
       await expect(field).toBeInViewport({ ratio: 1 });
     expect(
       await page.evaluate(
@@ -564,7 +579,7 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
       ),
     ).toBe(true);
   };
-  await fits(844 - 12);
+  await fits(844 - 6);
   const spacing = await pane.evaluate((el) => {
     const header = el.querySelector("header");
     const heading = el.querySelector("section h2");
@@ -613,14 +628,14 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   };
   await scrollToEnd();
   await expect(last).toBeInViewport({ ratio: 1 });
-  await fits(844 - 12);
+  await fits(844 - 6);
   await page.screenshot({ path: info.outputPath("end.png") });
   await last.click();
   await expect(last).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 568 });
   await name.fill("味噌");
   await page.setViewportSize({ width: 320, height: 280 });
-  await fits(280 - 12);
+  await fits(280 - 6);
   await scrollToEnd();
   await expect(pane.locator("li").last()).toBeInViewport({ ratio: 1 });
   expect(
@@ -633,7 +648,7 @@ test("bottom form stays reachable when scrolling, focusing and resizing", async 
   await page.screenshot({ path: info.outputPath("reduced.png") });
   // レイアウトの高さを保ったまま、Safari が visual viewport だけを移動する状況を再現する。
   await page.setViewportSize({ width: 390, height: 844 });
-  await fits(844 - 12);
+  await fits(844 - 6);
   await page.evaluate(() => {
     document.documentElement.style.setProperty("--bottom-inset", "34px");
     const viewport = window.visualViewport;

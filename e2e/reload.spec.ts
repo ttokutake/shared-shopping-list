@@ -7,7 +7,7 @@ test.use({
   extraHTTPHeaders: { "x-test-user": "a" },
 });
 
-test("Android 用アイコンは全面が不透明で、かごとチェックが直径80%の安全円に収まる", async ({
+test("Android 用アイコンは全面が不透明で、かごと猫と犬が直径80%の安全円に収まる", async ({
   page,
 }) => {
   await page.goto("/");
@@ -177,7 +177,7 @@ for (const width of [320, 390]) {
       "src",
       current,
     );
-    await expect(page).toHaveTitle("共有買い物リスト");
+    await expect(page).toHaveTitle("Shopping Hub");
     await page.getByRole("button", { name: "名前変更" }).click();
     await expect(page.locator("#display")).toHaveValue("あおい");
     await page.keyboard.press("Escape");

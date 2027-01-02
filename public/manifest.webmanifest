@@ -1,13 +1,13 @@
 {
   "id": "/",
-  "name": "共有買い物リスト",
-  "short_name": "買い物",
+  "name": "Shopping Hub",
+  "short_name": "Shopping Hub",
   "lang": "ja",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#f6f7f2",
-  "background_color": "#f6f7f2",
+  "theme_color": "#ac365f",
+  "background_color": "#fffbfc",
   "icons": [
     {
       "src": "/icon-192.png",

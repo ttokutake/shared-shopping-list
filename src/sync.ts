@@ -1,7 +1,11 @@
 import { useSyncExternalStore } from "react";
+import { stores } from "./flyers/stores.ts";
 import { type Change, normalizeName, type Snapshot } from "./model.ts";
 
+const onFlyers = () => stores.some((store) => location.hash === `#${store.id}`);
 type View = {
+  flyers: boolean;
+  returning?: boolean;
   data?: Snapshot;
   author?: string;
   submitting: boolean;
@@ -10,7 +14,12 @@ type View = {
   session: number;
 };
 
-const initial: View = { submitting: false, formId: 0, session: 0 };
+const initial: View = {
+  flyers: onFlyers(),
+  submitting: false,
+  formId: 0,
+  session: 0,
+};
 const nameKey = (id: string) => `shopping.name.${id}`;
 function readName(owner: string) {
   try {
@@ -51,7 +60,15 @@ function createList() {
     update({ author: readName(view.data.owner), session: view.session + 1 });
   }
   function submit(change: Change) {
-    if (!view.data || !view.author || pending || document.hidden) return;
+    if (
+      !view.data ||
+      !view.author ||
+      pending ||
+      document.hidden ||
+      view.flyers ||
+      view.returning
+    )
+      return;
     pending = change;
     update({ submitting: true });
     void sync();
@@ -63,7 +80,7 @@ function createList() {
     clearTimeout(poll);
     refreshRequested = false;
     active?.abort();
-    if (document.hidden) return;
+    if (document.hidden || view.flyers) return;
     const controller = new AbortController();
     active = controller;
     const timeout = setTimeout(() => controller.abort("timeout"), 10000);
@@ -106,6 +123,7 @@ function createList() {
       baseline = result.now - performance.now();
       update({
         data: result,
+        returning: false,
         submitting: false,
         error: undefined,
         author:
@@ -130,6 +148,7 @@ function createList() {
       }
       update({
         data: undefined,
+        returning: false,
         author: undefined,
         error: login ? "login" : "network",
         session: view.session + 1,
@@ -190,13 +209,51 @@ function createList() {
     if (active) refreshRequested = true;
     else void sync();
   });
+  // 表示していない一覧の定期取得を止める。未確定の書き込みは中断・再送しない。
+  let lastStore = `#${stores[0].id}`;
+  function switchTab(flyers: boolean) {
+    if (flyers === view.flyers) return;
+    if (view.submitting) {
+      history.replaceState(null, "", "/");
+      return;
+    }
+    if (flyers) {
+      if (onFlyers()) lastStore = location.hash;
+      history.replaceState(null, "", lastStore);
+      clearTimeout(poll);
+      active?.abort();
+      active = undefined;
+      update({ flyers: true });
+    } else {
+      if (onFlyers()) lastStore = location.hash;
+      history.replaceState(null, "", "/");
+      // チラシを見ている間に画面が隠れると、通信エラーの表示もいったん消える。
+      // 結果不明の操作は同じ ID のまま、本人の再試行を待つ。
+      if (pending) {
+        update({ flyers: false, error: "network" });
+        return;
+      }
+      update({ flyers: false, returning: true, error: undefined });
+      resume();
+    }
+  }
+  window.addEventListener("hashchange", () => switchTab(onFlyers()));
   void sync();
-  return { subscribe, snapshot: () => view, save, submit, retry, now };
+  return {
+    switchTab,
+    subscribe,
+    snapshot: () => view,
+    save,
+    submit,
+    retry,
+    now,
+  };
 }
 
-const { subscribe, snapshot, save, submit, retry, now } = createList();
+const { switchTab, subscribe, snapshot, save, submit, retry, now } =
+  createList();
 
 export function useList() {
   const view = useSyncExternalStore(subscribe, snapshot);
-  return { ...view, save, submit, retry, now };
+  return { ...view, switchTab, save, submit, retry, now };
 }

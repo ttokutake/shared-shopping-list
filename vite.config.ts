@@ -4,5 +4,5 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   // CSS だけを変更しても、エントリースクリプトの URL は変えない。
-  build: { modulePreload: false, manifest: true, cssCodeSplit: false },
+  build: { modulePreload: false, manifest: true, cssCodeSplit: true },
 });

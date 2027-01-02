@@ -1,10 +1,24 @@
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { NameEditor, RemoveButton } from "./dialogs.tsx";
+// 見出しだけは icon-192.png を128色に圧縮して埋め込み、画像の追加取得を避ける。
+import logo from "./logo.webp?inline";
 import { day, type Item, purchaseRetention, today, visible } from "./model.ts";
 import { useNotifications } from "./notifications.ts";
 import { useList } from "./sync.ts";
 
+const Flyers = lazy(() =>
+  import("./flyers/today.tsx").catch(() => ({
+    default: () => (
+      <div role="alert">
+        チラシを読み込めませんでした。
+        <button type="button" onClick={() => location.reload()}>
+          再読み込み
+        </button>
+      </div>
+    ),
+  })),
+);
 type List = ReturnType<typeof useList>;
 // iOS では layout viewport のサイズを変えずに visual viewport だけが移動・縮小することがある。
 const viewport = window.visualViewport;
@@ -105,34 +119,15 @@ function Section({
   );
 }
 
-function AddForm({
-  list,
-  current,
-  pane,
-}: {
-  list: List;
-  current: string;
-  pane: RefObject<HTMLElement | null>;
-}) {
-  const form = useRef<HTMLFormElement>(null);
+function AddForm({ list, current }: { list: List; current: string }) {
   const title = useRef<HTMLInputElement>(null);
   const date = useRef<HTMLInputElement>(null);
   const [due, setDue] = useState("");
-  useLayoutEffect(() => {
-    const el = form.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() =>
-      pane.current?.style.setProperty("--form-height", `${el.offsetHeight}px`),
-    );
-    observer.observe(el, { box: "border-box" });
-    return () => observer.disconnect();
-  }, [pane]);
   return (
     <form
-      ref={form}
       id="add"
       aria-label="品物を追加"
-      hidden={!list.author}
+      hidden={list.flyers || list.returning || !list.author}
       onSubmit={(e) => {
         e.preventDefault();
         if (!list.author) return;
@@ -236,9 +231,24 @@ function AddForm({
 function App() {
   const list = useList();
   const pane = useRef<HTMLElement>(null);
+  const footer = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = footer.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() =>
+      pane.current?.style.setProperty(
+        "--footer-height",
+        `${el.offsetHeight}px`,
+      ),
+    );
+    observer.observe(el, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
   const message = useRef<HTMLDivElement>(null);
-  const data = list.author ? list.data : undefined;
-  const push = useNotifications(data?.owner, data?.pushKey);
+  const session = list.author ? list.data : undefined;
+  const push = useNotifications(session?.owner, session?.pushKey);
+  const { flyers, returning } = list;
+  const data = flyers || returning ? undefined : session;
   const [, redraw] = useState(0);
   const time = list.now();
   const current = today(time);
@@ -262,26 +272,20 @@ function App() {
   const login = list.error === "login";
   return (
     <>
-      <main ref={pane} className="list-pane" aria-label="買い物リスト">
+      <main
+        ref={pane}
+        className={flyers ? "list-pane browsing" : "list-pane"}
+        aria-label={flyers ? "チラシ" : "買い物リスト"}
+      >
         <header>
           <h1>
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 32 32"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M4 13h24l-3 13a2 2 0 0 1-2 1H9a2 2 0 0 1-2-1zM2 13h28M9 13l5-9m9 9-5-9m-6 14v4m8-4v4" />
-            </svg>
-            共有買い物リスト
+            <img src={logo} width="36" height="36" alt="" />
+            Shopping Hub
           </h1>
-          <div className="header-actions">
+          <div className="header-actions" hidden={flyers || returning}>
             <NameEditor
               key={list.session}
-              ready={!!list.data && !list.submitting}
+              ready={!flyers && !returning && !!list.data && !list.submitting}
               author={list.author}
               save={list.save}
             />
@@ -298,41 +302,102 @@ function App() {
             </button>
           </div>
         </header>
-        <div id="push-status" role="status">
-          {push.status}
-        </div>
-        <div id="message" role="status" ref={message}>
-          {list.error ? (
+        <div
+          role="tabpanel"
+          id="hub-panel"
+          aria-labelledby={flyers ? "hub-1" : "hub-0"}
+        >
+          {flyers ? (
+            <Suspense
+              fallback={
+                <div role="status" aria-label="チラシを読み込み中">
+                  <span className="spinner" aria-hidden="true" />
+                </div>
+              }
+            >
+              <Flyers />
+            </Suspense>
+          ) : (
             <>
-              {login ? "ログインを確認してください" : "通信に失敗しました"}
-              <button
-                type="button"
-                disabled={list.submitting}
-                onClick={list.retry}
-              >
-                {login ? "再ログイン" : "再試行"}
-              </button>
+              <div id="push-status" role="status">
+                {push.status}
+              </div>
+              <div id="message" role="status" ref={message}>
+                {list.error ? (
+                  <>
+                    {login
+                      ? "ログインを確認してください"
+                      : "通信に失敗しました"}
+                    <button
+                      type="button"
+                      disabled={list.submitting}
+                      onClick={list.retry}
+                    >
+                      {login ? "再ログイン" : "再試行"}
+                    </button>
+                  </>
+                ) : !data ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    <span className="sr-only">読み込み中…</span>
+                  </>
+                ) : !items.length ? (
+                  "買うものはありません"
+                ) : null}
+              </div>
+              {[false, true].map((done) => (
+                <Section
+                  key={`${list.session}:${done}`}
+                  done={done}
+                  items={items}
+                  time={time}
+                  list={list}
+                />
+              ))}
             </>
-          ) : !data ? (
-            <>
-              <span className="spinner" aria-hidden="true" />
-              <span className="sr-only">読み込み中…</span>
-            </>
-          ) : !items.length ? (
-            "買うものはありません"
-          ) : null}
+          )}
         </div>
-        {[false, true].map((done) => (
-          <Section
-            key={`${list.session}:${done}`}
-            done={done}
-            items={items}
-            time={time}
-            list={list}
-          />
-        ))}
       </main>
-      <AddForm key={list.formId} list={list} current={current} pane={pane} />
+      <footer ref={footer}>
+        <AddForm key={list.formId} list={list} current={current} />
+        <div className="tab-bar">
+          <div className="hub-tabs" role="tablist" aria-label="Shopping Hub">
+            {["買い物リスト", "チラシ"].map((title, index) => {
+              const selected = flyers === (index === 1);
+              return (
+                <button
+                  key={title}
+                  type="button"
+                  role="tab"
+                  id={`hub-${index}`}
+                  aria-controls="hub-panel"
+                  aria-selected={selected}
+                  disabled={list.submitting}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => list.switchTab(index === 1)}
+                  onKeyDown={(e) => {
+                    if (e.altKey || e.metaKey || e.ctrlKey) return;
+                    const next =
+                      e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? 1
+                          : ["ArrowLeft", "ArrowRight"].includes(e.key)
+                            ? 1 - index
+                            : undefined;
+                    if (next === undefined) return;
+                    e.preventDefault();
+                    list.switchTab(next === 1);
+                    document.getElementById(`hub-${next}`)?.focus();
+                  }}
+                >
+                  {title}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </footer>
     </>
   );
 }
