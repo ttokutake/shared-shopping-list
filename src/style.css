@@ -6,6 +6,8 @@
   --green: #10634d;
   --muted: #617269;
   --line: #dce3dd;
+  --left: max(16px, env(safe-area-inset-left));
+  --right: max(16px, env(safe-area-inset-right));
   --bottom-inset: env(safe-area-inset-bottom, 0px);
 }
 * {
@@ -23,8 +25,7 @@ fieldset {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0
-    max(16px, env(safe-area-inset-left));
+  padding: env(safe-area-inset-top) var(--right) 0 var(--left);
 }
 .list-pane,
 #add {
@@ -34,21 +35,26 @@ fieldset {
 .list-pane {
   padding: clamp(20px, 5vh, 56px) 0 4px;
 }
-:where(.list-pane) button {
-  scroll-margin-bottom: calc(var(--form-height, 0px) + 6px);
+:where(.list-pane) :is(button, a, [tabindex]) {
+  scroll-margin-bottom: calc(var(--footer-height, 0px) + 6px);
 }
-/* 最終行をフォームより上までスクロールできるよう、フォームを通常のフローに残す。
+/* 最終行が隠れないよう、フォームとタブをまとめて通常のフローに残す。
    Safari ではキーボード表示時に visual viewport だけが縮小・移動することがある。 */
-#add {
+footer {
   position: sticky;
   bottom: 0;
+  z-index: 1;
   margin-top: auto;
   background: var(--page);
-  padding-top: 12px;
-  padding-bottom: calc(
-    max(12px, var(--bottom-inset)) +
-    max(0px, 100dvh - var(--viewport-height, 100dvh) - var(--viewport-top, 0px))
+  padding-bottom: max(
+    0px,
+    100dvh -
+    var(--viewport-height, 100dvh) -
+    var(--viewport-top, 0px)
   );
+}
+#add {
+  padding-block: 8px;
 }
 li,
 small,
@@ -70,7 +76,7 @@ header {
 }
 /* 起動前も見出しの高さを確保し、リングの位置を揃える。 */
 .header-space {
-  height: 97px;
+  height: 46px;
 }
 .header-space,
 h1 {
@@ -81,8 +87,8 @@ h1 {
 h1 {
   min-height: 46px;
 }
-h1 svg {
-  width: 1.2em;
+h1 img {
+  border-radius: 10px;
 }
 @media (max-width: 420px) {
   header:has(#push:not([hidden])) h1 {
@@ -91,8 +97,24 @@ h1 svg {
   }
 }
 @media (max-width: 359px) {
-  header:has(#push:not([hidden])) svg {
-    display: none;
+  header:has(#push:not([hidden])) {
+    gap: 4px;
+    h1 {
+      font-size: 15px;
+      gap: 4px;
+    }
+    img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+    .header-actions {
+      gap: 4px;
+    }
+  }
+  .header-actions button:is(#edit-name, #push) {
+    min-width: 62px;
+    padding-inline: 4px;
   }
 }
 fieldset,
@@ -103,11 +125,12 @@ ul {
   box-shadow: 0 3px 8px #23412b05;
 }
 fieldset {
+  /* タブの高さと上余白・境界、フォームの上下余白を確保する。 */
   max-height: calc(
     var(--viewport-height, 100dvh) -
     env(safe-area-inset-top) -
-    max(12px, var(--bottom-inset)) -
-    12px
+    max(6px, var(--bottom-inset)) -
+    69px
   );
   overflow-y: auto;
   display: grid;
@@ -167,23 +190,31 @@ button:disabled {
 .header-actions[hidden] {
   display: none;
 }
+.tab-bar {
+  margin-inline: calc(-1 * var(--left)) calc(-1 * var(--right));
+  padding: 6px var(--right) max(6px, var(--bottom-inset)) var(--left);
+  border-top: 1px solid var(--line);
+  background: white;
+}
 .hub-tabs {
-  display: flex;
-  flex-basis: 100%;
-  gap: 4px;
-  border-bottom: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-width: 700px;
+  margin-inline: auto;
 }
 .hub-tabs button {
-  flex: 1;
-  min-height: 44px;
   background: transparent;
   color: var(--muted);
-  border-radius: 0;
-  border-bottom: 3px solid transparent;
+  font-size: 14px;
+  touch-action: manipulation;
+}
+:where(.compact) .hub-tabs button {
+  min-height: 44px;
 }
 .hub-tabs [aria-selected="true"] {
-  border-color: var(--green);
   color: var(--green);
+  background: #dcefe4;
 }
 .header-actions {
   margin-inline-start: auto;
@@ -320,9 +351,6 @@ body:has(#name-dialog[open]) .spinner {
   padding: 0 18px;
 }
 @media (max-width: 610px) {
-  #add {
-    padding-top: 8px;
-  }
   .list-pane {
     padding-top: 8px;
   }
@@ -431,13 +459,32 @@ body:has(#name-dialog[open]) .spinner {
   h2 {
     margin: 0 0 8px;
   }
-  fieldset,
   li {
     padding-block: 8px;
   }
+  #add,
+  fieldset {
+    padding-block: 4px;
+  }
+  fieldset {
+    row-gap: 4px;
+  }
+  /* キーボード表示時も入力欄の高さを保ち、ラベルを枠線に重ねる。 */
+  :where(#add) label {
+    position: relative;
+    width: fit-content;
+    margin: 0 0 -7px 8px;
+    padding-inline: 4px;
+    line-height: 14px;
+    background: white;
+    z-index: 1;
+  }
   .item-input input,
   .date-field {
-    margin-top: 3px;
+    margin-top: 0;
+  }
+  .tab-bar {
+    padding-top: 3px;
   }
 }
 .item-input {

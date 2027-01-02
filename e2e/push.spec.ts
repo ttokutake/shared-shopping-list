@@ -72,6 +72,12 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
   const layout = async (state: string) => {
     for (const width of [280, 320, 390, 1280]) {
       await page.setViewportSize({ width, height: width <= 320 ? 568 : 844 });
+      const logo = page.locator("h1 img");
+      await expect(logo).toBeVisible();
+      await expect(logo).toHaveAttribute("alt", "");
+      await expect
+        .poll(() => logo.evaluate((el: HTMLImageElement) => el.naturalWidth))
+        .toBe(192);
       const heading = await page.locator("h1").boundingBox();
       const name = await edit.boundingBox();
       const push = await toggle.boundingBox();

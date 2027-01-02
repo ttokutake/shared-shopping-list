@@ -1,12 +1,6 @@
-import {
-  lazy,
-  type RefObject,
-  Suspense,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import logo from "../public/icon-192.png?inline";
 import { NameEditor, RemoveButton } from "./dialogs.tsx";
 import { day, type Item, purchaseRetention, today, visible } from "./model.ts";
 import { useNotifications } from "./notifications.ts";
@@ -124,31 +118,12 @@ function Section({
   );
 }
 
-function AddForm({
-  list,
-  current,
-  pane,
-}: {
-  list: List;
-  current: string;
-  pane: RefObject<HTMLElement | null>;
-}) {
-  const form = useRef<HTMLFormElement>(null);
+function AddForm({ list, current }: { list: List; current: string }) {
   const title = useRef<HTMLInputElement>(null);
   const date = useRef<HTMLInputElement>(null);
   const [due, setDue] = useState("");
-  useLayoutEffect(() => {
-    const el = form.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() =>
-      pane.current?.style.setProperty("--form-height", `${el.offsetHeight}px`),
-    );
-    observer.observe(el, { box: "border-box" });
-    return () => observer.disconnect();
-  }, [pane]);
   return (
     <form
-      ref={form}
       id="add"
       aria-label="品物を追加"
       hidden={list.flyers || list.returning || !list.author}
@@ -255,6 +230,19 @@ function AddForm({
 function App() {
   const list = useList();
   const pane = useRef<HTMLElement>(null);
+  const footer = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = footer.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() =>
+      pane.current?.style.setProperty(
+        "--footer-height",
+        `${el.offsetHeight}px`,
+      ),
+    );
+    observer.observe(el, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
   const message = useRef<HTMLDivElement>(null);
   const session = list.author ? list.data : undefined;
   const push = useNotifications(session?.owner, session?.pushKey);
@@ -290,17 +278,7 @@ function App() {
       >
         <header>
           <h1>
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 32 32"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M4 13h24l-3 13a2 2 0 0 1-2 1H9a2 2 0 0 1-2-1zM2 13h28M9 13l5-9m9 9-5-9m-6 14v4m8-4v4" />
-            </svg>
+            <img src={logo} width="36" height="36" alt="" />
             Shopping Hub
           </h1>
           <div className="header-actions" hidden={flyers || returning}>
@@ -321,41 +299,6 @@ function App() {
             >
               {push.enabled ? "通知 ON" : "通知 OFF"}
             </button>
-          </div>
-          <div className="hub-tabs" role="tablist" aria-label="Shopping Hub">
-            {["買い物リスト", "チラシ"].map((title, index) => {
-              const selected = flyers === (index === 1);
-              return (
-                <button
-                  key={title}
-                  type="button"
-                  role="tab"
-                  id={`hub-${index}`}
-                  aria-controls="hub-panel"
-                  aria-selected={selected}
-                  disabled={list.submitting}
-                  tabIndex={selected ? 0 : -1}
-                  onClick={() => list.switchTab(index === 1)}
-                  onKeyDown={(e) => {
-                    if (e.altKey || e.metaKey || e.ctrlKey) return;
-                    const next =
-                      e.key === "Home"
-                        ? 0
-                        : e.key === "End"
-                          ? 1
-                          : ["ArrowLeft", "ArrowRight"].includes(e.key)
-                            ? 1 - index
-                            : undefined;
-                    if (next === undefined) return;
-                    e.preventDefault();
-                    list.switchTab(next === 1);
-                    document.getElementById(`hub-${next}`)?.focus();
-                  }}
-                >
-                  {title}
-                </button>
-              );
-            })}
           </div>
         </header>
         <div
@@ -414,7 +357,46 @@ function App() {
           )}
         </div>
       </main>
-      <AddForm key={list.formId} list={list} current={current} pane={pane} />
+      <footer ref={footer}>
+        <AddForm key={list.formId} list={list} current={current} />
+        <div className="tab-bar">
+          <div className="hub-tabs" role="tablist" aria-label="Shopping Hub">
+            {["買い物リスト", "チラシ"].map((title, index) => {
+              const selected = flyers === (index === 1);
+              return (
+                <button
+                  key={title}
+                  type="button"
+                  role="tab"
+                  id={`hub-${index}`}
+                  aria-controls="hub-panel"
+                  aria-selected={selected}
+                  disabled={list.submitting}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => list.switchTab(index === 1)}
+                  onKeyDown={(e) => {
+                    if (e.altKey || e.metaKey || e.ctrlKey) return;
+                    const next =
+                      e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? 1
+                          : ["ArrowLeft", "ArrowRight"].includes(e.key)
+                            ? 1 - index
+                            : undefined;
+                    if (next === undefined) return;
+                    e.preventDefault();
+                    list.switchTab(next === 1);
+                    document.getElementById(`hub-${next}`)?.focus();
+                  }}
+                >
+                  {title}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </footer>
     </>
   );
 }

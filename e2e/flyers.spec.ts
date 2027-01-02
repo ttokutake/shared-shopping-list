@@ -216,6 +216,59 @@ for (const [width, height] of [
     expect(outside).not.toContain(sources.garden);
   });
 }
+test("更新は選択中の店だけを読み直し、通信中の連打を受け付けない", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  let calls = 0;
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/listing/yokado", async (route) => {
+    if (++calls === 2) await pending;
+    await route.fulfill({ status: 503 });
+  });
+  const requests: string[] = [];
+  page.on("request", (req) => requests.push(new URL(req.url()).pathname));
+  await page.goto("/#yokado");
+  await expect(page.locator("#go")).toBeVisible();
+  const update = page.getByRole("button", { name: "更新", exact: true });
+  const icon = update.locator('svg[aria-hidden="true"]');
+  await expect(icon).toBeVisible();
+  const bounds = await update.boundingBox();
+  if (!bounds) throw Error("更新ボタンがありません");
+  expect(bounds.width).toBeGreaterThanOrEqual(44);
+  expect(bounds.height).toBeGreaterThanOrEqual(44);
+  requests.length = 0;
+  try {
+    await update.click();
+    await expect(update).toBeDisabled();
+    await expect(update).toHaveAttribute("aria-busy", "true");
+    const spinner = update.locator('.spinner[aria-hidden="true"]');
+    await expect(spinner).toBeVisible();
+    await expect(spinner).toHaveCSS("animation-name", "spin");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(spinner).toHaveCSS("animation-name", "none");
+    expect(await update.boundingBox()).toEqual(bounds);
+    await page.mouse.dblclick(bounds.x + 22, bounds.y + 22);
+  } finally {
+    release();
+  }
+  await expect(update).toBeEnabled();
+  await expect(icon).toBeVisible();
+  await expect(page.locator("#go")).toBeVisible();
+  expect(calls).toBe(2);
+  expect(
+    requests.filter(
+      (path) =>
+        path.startsWith("/listing/") ||
+        path.startsWith("/api/") ||
+        path === "/",
+    ),
+  ).toEqual(["/listing/yokado"]);
+});
+
 test("画像の再訪は認証後だけ再利用し、更新・期限・認証失敗時は古い号を出さない", async ({
   page,
   baseURL,
@@ -359,6 +412,24 @@ test("富士は毎回掲載号を照合し、更新ボタンの時だけ再取�
   await expect(page.locator("#view canvas")).toBeVisible();
   expect(requests).toBe(1);
   const first = await page.locator("#view canvas").elementHandle();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("--bottom-inset", "34px"),
+  );
+  await page.locator("#bigger").click();
+  await expect(page.locator("#fit")).toHaveText("150%");
+  const tabs = page.getByRole("tablist", { name: "Shopping Hub" });
+  await expect(tabs).toBeInViewport({ ratio: 1 });
+  const bar = await tabs.evaluate((el) => el.getBoundingClientRect().toJSON());
+  expect(bar.bottom).toBe(568 - 34);
+  const paper = page.locator("#view section");
+  await paper.evaluate((el) => el.scrollTo(el.scrollWidth, el.scrollHeight));
+  expect(await paper.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(
+    await paper.evaluate((el) => el.getBoundingClientRect().bottom),
+  ).toBeLessThan(bar.top);
+  await expect(page.locator("#hub-0")).toBeInViewport({ ratio: 1 });
+  expect(requests).toBe(1);
   await back();
   expect(await first.evaluate((canvas) => canvas.isConnected)).toBe(true);
   expect(requests).toBe(2);

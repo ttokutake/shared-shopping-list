@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import "./today.css";
-import { Loading } from "./loading";
+import { Loading, LoadingContext } from "./loading";
 import { Market } from "./market";
 import { gardenPrint, gardenThemes, sources } from "./official";
 import { Paper } from "./paper";
@@ -182,6 +182,8 @@ export default function Flyers() {
   const periodRef = useRef<HTMLSelectElement>(null);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const active = visit.index;
+  const [loading, setLoading] = useState(false);
+  const refreshing = visit.refresh && loading;
   const show = useCallback(
     (index: number, refresh = false, selected?: string) => {
       setVisit((prev) => ({
@@ -225,12 +227,19 @@ export default function Flyers() {
       <button
         type="button"
         id="refresh"
+        aria-label="更新"
+        title="更新"
+        aria-busy={refreshing}
+        disabled={loading}
         onClick={() => show(active, true, periodRef.current?.value)}
       >
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6" />
-        </svg>
-        更新
+        {refreshing ? (
+          <span className="spinner" aria-hidden="true" />
+        ) : (
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6" />
+          </svg>
+        )}
       </button>
 
       <div role="tablist" aria-label="スーパー">
@@ -260,12 +269,14 @@ export default function Flyers() {
           </button>
         ))}
       </div>
-      <Shop
-        key={visit.revision}
-        visit={visit}
-        periodRef={periodRef}
-        onPeriod={(value) => show(active, false, value)}
-      />
+      <LoadingContext value={setLoading}>
+        <Shop
+          key={visit.revision}
+          visit={visit}
+          periodRef={periodRef}
+          onPeriod={(value) => show(active, false, value)}
+        />
+      </LoadingContext>
     </div>
   );
 }
