@@ -65,3 +65,29 @@ export type Listing = {
   viewer?: string;
   images?: string[];
 };
+
+// 公式の浦和店で確認した JPEG の形と、ファイル名に含まれる日本時間の掲載期間を照合する。
+export function sundrugPage(url: string) {
+  const link =
+    /^https:\/\/ct\.sundrug\.co\.jp\/sd\/store\/pdf\/471_(\d{8})_(\d{8})_\d{2}\.jpg$/.exec(
+      url,
+    );
+  if (!link) return;
+  const [, start, end] = link;
+  const date = (s: string) => `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}`;
+  const first = Date.parse(date(start));
+  const last = Date.parse(date(end));
+  if (
+    !(first <= last && last - first <= 62 * 86400000) ||
+    new Date(first).toISOString().slice(0, 10) !== date(start) ||
+    new Date(last).toISOString().slice(0, 10) !== date(end)
+  )
+    return;
+  const label = (s: string) => `${Number(s.slice(4, 6))}/${Number(s.slice(6))}`;
+  return {
+    issue: `${start}_${end}`,
+    label: `${label(start)}〜${label(end)}`,
+    startsAt: first - 9 * 3600000,
+    endsAt: last + 15 * 3600000,
+  };
+}

@@ -11,6 +11,7 @@ import {
   yaokoPages,
   yokado,
 } from "./listings.ts";
+import { checkRobots, sundrug } from "./sundrug.ts";
 
 type Get = (url: string, type?: string) => Promise<Response>;
 
@@ -38,7 +39,7 @@ async function readMetadata(response: Response, type = "text/html") {
     await reader.cancel();
   }
   const text = html + decoder.decode();
-  if (type === "application/json") return text;
+  if (type !== "text/html") return text;
   // チラシの検索時は script 内のテンプレートを除外する。
   // 残った断片はメタデータの抽出にだけ使い、HTML として描画しない。
   const markup = text.split(
@@ -80,17 +81,28 @@ async function readYokado(now: Date, get: Get) {
 
 export async function readListing(path: string, signal: AbortSignal) {
   const now = new Date();
-  // 両店とも販売期間は日本時間の日単位で判定する。
+  // 各店とも販売期間は日本時間の日単位で判定する。
   // 翌日も閲覧できる号を選んでも、日付をまたいで選択を引き継がない。
   const midnight =
     Math.floor((+now + 9 * 3600000) / 86400000) * 86400000 + 15 * 3600000;
   let until = Math.min(+now + revisitMs, midnight);
+  const isSundrug = path === "/listing/sundrug";
   const get: Get = async (url, type = "text/html") => {
     const response = await fetch(url, {
       redirect: "manual",
-      headers: { Accept: type },
+      headers: isSundrug
+        ? { Accept: type, "User-Agent": "ShoppingHub/1.0" }
+        : { Accept: type },
       signal,
     });
+    if (
+      isSundrug &&
+      response.status !== 200 &&
+      !(type === "text/plain" && response.status === 404)
+    ) {
+      await response.body?.cancel();
+      throw Error("Unavailable");
+    }
     if (!allowsReuse(response.headers)) until = 0;
     return response;
   };
@@ -99,7 +111,15 @@ export async function readListing(path: string, signal: AbortSignal) {
   let listing: Listing;
   if (path === "/listing/yaoko") listing = await readYaoko(now, get);
   else if (path === "/listing/yokado") listing = await readYokado(now, get);
-  else throw Error("Unsupported listing");
+  else if (isSundrug) {
+    const policy = await get(
+      new URL("/robots.txt", sources.sundrug).href,
+      "text/plain",
+    );
+    if (policy.status === 404) await policy.body?.cancel();
+    else checkRobots(await readMetadata(policy, "text/plain"));
+    listing = sundrug(await readMetadata(await get(sources.sundrug)), now);
+  } else throw Error("Unsupported listing");
   if (Date.now() >= midnight) throw Error("Expired");
   listing.reuseUntil = Math.min(until, listing.reuseUntil ?? until);
   return listing;

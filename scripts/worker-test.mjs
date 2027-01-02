@@ -98,6 +98,7 @@ test("direct bundle refuses forged credentials, missing user identifiers and inv
           "/listing/fuji",
           "/listing/inageya",
           "/listing/yaoko",
+          "/listing/sundrug",
           "/fuji-reader/pdf.min.mjs",
           "/fuji-reader/pdf.worker.min.mjs",
           "/fuji-reader/LICENSE",

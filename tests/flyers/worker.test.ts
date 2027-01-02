@@ -25,7 +25,11 @@ test("同一オリジンの制限を維持する", async () => {
   for (const req of [
     new Request("http://flyers.invalid/"),
     new Request(`${origin}/listing/fuji`),
-    new Request(`${origin}/listing/sundrug`, {
+    new Request(`${origin}/listing/sundrug`),
+    new Request(`${origin}/listing/sundrug?url=x`, {
+      headers: { "Sec-Fetch-Site": "same-origin" },
+    }),
+    new Request(`${origin}/listing/unknown`, {
       headers: { "Sec-Fetch-Site": "same-origin" },
     }),
     post({ Origin: "https://other.invalid" }),
@@ -308,4 +312,83 @@ test("認証後は追加設定なしで公式 PDF を表示し、1時間後と�
   blocked = false;
   vi.advanceTimersByTime(6 * 86400000);
   expect((await visit(newIssue)).status).toBe(503);
+});
+
+test("サンドラッグは公開ページの浦和店・掲載日・実リンクを照合し、Worker では紙面を取得しない", async () => {
+  vi.useFakeTimers();
+  const start = Date.parse("2026-12-29T00:00:00+09:00");
+  const end = Date.parse("2027-01-04T00:00:00+09:00");
+  const url =
+    "https://ct.sundrug.co.jp/sd/store/pdf/471_20261229_20270103_01.jpg";
+  const back = url.replace("01.jpg", "02.jpg");
+  const entry = (href: string) =>
+    `<p>12月29日(火)～01月03日(日)</p><a href="${href}"><img></a>`;
+  const headers = { "Sec-Fetch-Site": "same-origin", Cookie: "test-only" };
+  const visit = () =>
+    serve(new Request(`${origin}/listing/sundrug`, { headers }));
+  const robots = "https://sundrug-online.com/robots.txt";
+  let policy =
+    "User-agent: *\nDisallow: /blogs/*+*\nUser-agent: Other\nDisallow: /";
+  let policyStatus = 200;
+  let status = 200;
+  let section = entry(url) + entry(url) + entry(back);
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (target: string, init: RequestInit) => {
+    calls.push(target);
+    expect(init.redirect).toBe("manual");
+    expect(new Headers(init.headers).has("Cookie")).toBe(false);
+    if (target === robots)
+      return new Response(policy, { status: policyStatus });
+    if (target !== sources.sundrug) throw Error();
+    return new Response(
+      `<h1>浦和店</h1><h2>チラシ</h2><script>${entry(back)}</script><!--${entry(back)}-->${section}<h2>お知らせ</h2>${entry(url)}`,
+      { status, headers: { "Content-Type": "text/html" } },
+    );
+  });
+  vi.setSystemTime(start);
+  const first = await visit();
+  expect(calls).toEqual([robots, sources.sundrug]);
+  expect(first.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(await first.json()).toMatchObject({
+    period: "12/29〜1/3",
+    images: [url, back],
+  });
+  vi.setSystemTime(end - 1);
+  expect((await (await visit()).json()).reuseUntil).toBe(end);
+  for (const time of [start - 1, end]) {
+    vi.setSystemTime(time);
+    expect(await (await visit()).json()).toMatchObject({
+      period: "",
+      images: [],
+    });
+  }
+  vi.setSystemTime(start);
+  section = "";
+  expect((await (await visit()).json()).images).toEqual([]);
+  for (section of [
+    entry(url.replace("471_", "472_")),
+    entry(url.replace("ct.", "fake.")),
+    entry(`${url}?query=1`),
+    entry(url).replace("29日", "28日"),
+    entry(url.replace("20261229", "20261131")),
+  ])
+    expect((await visit()).status).toBe(503);
+  section = entry(url);
+  for (status of [206, 302, 403, 429]) expect((await visit()).status).toBe(503);
+  status = 200;
+  for (policy of [
+    "User-agent: *\nDisallow: /",
+    "User-agent: ShoppingHub\nDisallow: /blogs/*/471/$",
+    "User-agent: *\nUser-agent: Other\nDisallow: /blogs/",
+    "invalid",
+  ]) {
+    calls.length = 0;
+    expect((await visit()).status).toBe(503);
+    expect(calls).toEqual([robots]);
+  }
+  for (policyStatus of [206, 302, 403, 429, 500]) {
+    calls.length = 0;
+    expect((await visit()).status).toBe(503);
+    expect(calls).toEqual([robots]);
+  }
 });
