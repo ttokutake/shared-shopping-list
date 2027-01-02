@@ -68,8 +68,14 @@ header {
   margin-bottom: 14px;
   color: var(--green);
 }
+/* 起動前も見出しの高さを確保し、リングの位置を揃える。 */
+.header-space {
+  height: 1.5em;
+}
+.header-space,
 h1 {
   font-size: clamp(18px, 5.5vw, 28px);
+  line-height: 1.5;
   letter-spacing: 0.03em;
 }
 h1 svg {
@@ -255,6 +261,36 @@ time {
   color: var(--muted);
   font-size: 15px;
 }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.spinner {
+  display: inline-block;
+  vertical-align: middle;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #10634d33;
+  border-top-color: var(--green);
+  border-radius: 50%;
+}
+body:has(#name-dialog[open]) .spinner {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: spin 0.8s linear infinite;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
 #message button {
   margin: 12px;
   padding: 0 18px;
@@ -357,6 +393,12 @@ time {
   }
 }
 
+/* 起動前の余白も横向きなどの低い画面では .compact に揃える。 */
+@media (height < 400px) {
+  div.list-pane {
+    padding-top: 6px;
+  }
+}
 .compact {
   .list-pane {
     padding-top: 6px;

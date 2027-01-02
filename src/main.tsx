@@ -314,7 +314,10 @@ function App() {
               </button>
             </>
           ) : !data ? (
-            "読み込み中…"
+            <>
+              <span className="spinner" aria-hidden="true" />
+              <span className="sr-only">読み込み中…</span>
+            </>
           ) : !items.length ? (
             "買うものはありません"
           ) : null}
