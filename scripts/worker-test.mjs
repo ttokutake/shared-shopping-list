@@ -99,11 +99,13 @@ test("direct bundle refuses forged credentials, missing user identifiers and inv
           "/manifest.webmanifest",
           "/icon-192.png",
           "/icon-512.png",
+          "/icon-maskable-512.png",
           "/apple-touch-icon.png",
         ].map((path) => origin + path),
       ]) {
         const res = await mf.dispatchFetch(url, { headers: forged });
         assert.equal(res.status, 403);
+        assert.equal(res.headers.get("cache-control"), "private, no-store");
         assert.equal(await res.text(), "");
       }
     } finally {
@@ -372,6 +374,19 @@ test("authenticated manifest, PNGs and push script are private and never cached"
     ).json();
     assert.equal(manifest.display, "standalone");
     assert.equal(manifest.start_url, "/");
+    assert.deepEqual(
+      manifest.icons.map(({ src, purpose, sizes, type }) => [
+        src,
+        purpose,
+        sizes,
+        type,
+      ]),
+      [
+        ["/icon-192.png", "any", "192x192", "image/png"],
+        ["/icon-512.png", "any", "512x512", "image/png"],
+        ["/icon-maskable-512.png", "maskable", "512x512", "image/png"],
+      ],
+    );
     for (const { src, sizes } of [
       ...manifest.icons,
       { src: "/apple-touch-icon.png", sizes: "180x180" },
@@ -380,6 +395,7 @@ test("authenticated manifest, PNGs and push script are private and never cached"
         await (await read(src, "image/png")).arrayBuffer(),
       );
       assert.equal(bytes.toString("ascii", 1, 4), "PNG");
+      assert.deepEqual(bytes, readFileSync(`dist${src}`));
       assert.equal(
         `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`,
         sizes,

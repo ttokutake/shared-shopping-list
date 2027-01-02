@@ -7,6 +7,52 @@ test.use({
   extraHTTPHeaders: { "x-test-user": "a" },
 });
 
+test("Android 用アイコンは全面が不透明で、かごとチェックが直径80%の安全円に収まる", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute(
+    "href",
+    "/apple-touch-icon.png",
+  );
+  const radius = await page.evaluate(async () => {
+    const link = document.querySelector<HTMLLinkElement>(
+      'link[rel="manifest"]',
+    );
+    if (link?.crossOrigin !== "use-credentials")
+      throw Error("認証付きマニフェストがありません");
+    const { icons } = await (await fetch(link.href)).json();
+    const image = new Image();
+    image.src = icons.find(
+      (icon: { purpose: string }) => icon.purpose === "maskable",
+    ).src;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    const size = image.naturalWidth;
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw Error("画像を検査できません");
+    ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(0, 0, size, size);
+    let max = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] !== 255) throw Error("透過ピクセルがあります");
+      if (
+        data[i] === data[0] &&
+        data[i + 1] === data[1] &&
+        data[i + 2] === data[2]
+      )
+        continue;
+      const x = (i / 4) % size;
+      const y = Math.floor(i / 4 / size);
+      max = Math.max(max, Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2));
+    }
+    return max / size;
+  });
+  expect(radius).toBeGreaterThan(0);
+  expect(radius).toBeLessThanOrEqual(0.4);
+});
+
 test("一覧の読み込み中だけ同じ位置で回転し、動きを減らす設定に従う", async ({
   page,
 }) => {
