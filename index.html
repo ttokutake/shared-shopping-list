@@ -20,7 +20,13 @@
   </head>
   <body>
     <div id="root">
-      <div class="list-pane" role="status">読み込み中…</div>
+      <div class="list-pane">
+        <div class="header-space" aria-hidden="true"></div>
+        <div id="message" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="sr-only">読み込み中…</span>
+        </div>
+      </div>
     </div>
   </body>
 </html>

@@ -1,10 +1,50 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Route, test } from "@playwright/test";
 import { start } from "./accounts.ts";
 
 test.use({
   hasTouch: true,
   isMobile: true,
   extraHTTPHeaders: { "x-test-user": "a" },
+});
+
+test("一覧の読み込み中だけ同じ位置で回転し、動きを減らす設定に従う", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  let script: Route | undefined;
+  let list: Route | undefined;
+  await page.route("**/assets/*.js", (route) => {
+    script = route;
+  });
+  await page.route("**/api/list", (route) => {
+    list = route;
+  });
+  await page.goto("/", { waitUntil: "commit" });
+  const status = page.getByRole("status").filter({ hasText: "読み込み中…" });
+  const ring = status.locator(".spinner");
+  await expect(ring).toHaveAttribute("aria-hidden", "true");
+  await expect(ring).toHaveCSS("width", "16px");
+  await expect(ring).toHaveCSS("animation-name", "spin");
+  const position = () =>
+    ring.evaluate((el: HTMLElement) => [el.offsetLeft, el.offsetTop]);
+  const initial = await position();
+  await expect.poll(() => !!script).toBe(true);
+  await script?.continue();
+  await expect(page.getByRole("main")).toBeVisible();
+  await expect(ring).toBeVisible();
+  expect(await position()).toEqual(initial);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(ring).toHaveCSS("animation-name", "none");
+  await expect(ring).toBeVisible();
+  await expect.poll(() => !!list).toBe(true);
+  await list?.continue();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.locator(".spinner")).toBeHidden();
+  await page.locator("#display").fill("あおい");
+  await page.getByRole("button", { name: "登録" }).click();
+  await expect(page.getByText("買うものはありません")).toBeVisible();
+  await expect(status).toHaveCount(0);
 });
 
 for (const width of [320, 390]) {
