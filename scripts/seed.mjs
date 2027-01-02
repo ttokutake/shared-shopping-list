@@ -6,7 +6,10 @@ import { localRuntime, members } from "./runtime.mjs";
 // 毎回専用のインメモリランタイムを作る。データベース、URL、ポートの指定は受け付けない。
 export async function startPreview() {
   if (!existsSync("bundle/worker.js")) throw Error("Run pnpm build first");
-  const runtime = localRuntime({ entry: localEntry(), offline: true });
+  const runtime = localRuntime({
+    entry: localEntry(false, true),
+    offline: true,
+  });
   try {
     const origin = (await runtime.ready).origin;
     const url = `${origin}/api/list`;

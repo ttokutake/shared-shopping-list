@@ -19,7 +19,7 @@ self.addEventListener("push", (event) => {
     return;
   event.waitUntil(
     Promise.all([
-      self.registration.showNotification("共有買い物リスト", {
+      self.registration.showNotification("Shopping Hub", {
         body: bodies.get(data.kind),
         tag: `list-${data.id}`,
         renotify: false,

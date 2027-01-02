@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { assets } from "../.worker/assets";
 import { type Change, valid } from "../src/model.ts";
+import { serveListing } from "./flyers/worker.ts";
 import { identify } from "./identity.ts";
 import type { ListEnv, ListRequest } from "./shopping-list.ts";
 import { type Registration, validate } from "./subscription.ts";
@@ -10,7 +11,7 @@ export { ShoppingList } from "./shopping-list.ts";
 interface Env extends ListEnv {
   LIST: DurableObjectNamespace;
 }
-function secure(res: Response, immutable = false) {
+function secure(res: Response, immutable = false, etag?: string) {
   const headers = new Headers(res.headers);
   headers.set(
     "cache-control",
@@ -18,10 +19,14 @@ function secure(res: Response, immutable = false) {
       ? "private, max-age=31536000, immutable"
       : "private, no-store",
   );
+  if (etag) {
+    headers.set("Cache-Control", "private, no-cache, must-revalidate");
+    headers.set("ETag", `W/${etag}`);
+  }
   headers.set("x-content-type-options", "nosniff");
   headers.set(
     "content-security-policy",
-    "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'",
+    "default-src 'self'; img-src 'self' data: https://content.hatobase.jp/flyer_details/ https://yap-pd.yaoko-net.com/assets/flyer/; frame-src https://www.mirainochirashi.net/shellgarden/ https://inageya-web.net; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'",
   );
   headers.set("referrer-policy", "no-referrer");
   return new Response(res.body, { status: res.status, headers });
@@ -52,6 +57,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
     await ctx.access.getIdentity(),
   );
   if (!identity) return deny;
+  if (url.pathname === "/" && req.method === "HEAD") return new Response(null);
+  if (url.pathname.startsWith("/listing/")) return serveListing(req);
   const asset = assets.get(url.pathname);
   if (asset && req.method === "GET") return asset;
   const push = url.pathname === "/api/push";
@@ -109,7 +116,16 @@ export default {
     try {
       const result = await handle(req, env, ctx);
       if (result instanceof Response) return secure(result);
-      const { type, body, immutable } = result;
+      const { type, body, immutable, etag } = result;
+      const condition = req.headers.get("If-None-Match");
+      if (
+        etag &&
+        (condition === "*" ||
+          condition
+            ?.split(",")
+            .some((tag) => tag.trim().replace(/^W\//, "") === etag))
+      )
+        return secure(new Response(null, { status: 304 }), false, etag);
       return secure(
         new Response(
           type === "image/png"
@@ -118,6 +134,7 @@ export default {
           { headers: { "content-type": type } },
         ),
         immutable,
+        etag,
       );
     } catch {
       return secure(new Response(null, { status: 503 }));

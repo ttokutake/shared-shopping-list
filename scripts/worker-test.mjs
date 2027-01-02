@@ -50,6 +50,7 @@ test("production AUD pin accepts only the authenticated app and both approved id
   }
 });
 const forged = {
+  "If-None-Match": "*",
   "cf-access-jwt-assertion": "forged",
   "cf-access-authenticated-user-email": members[0].email,
 };
@@ -93,6 +94,13 @@ test("direct bundle refuses forged credentials, missing user identifiers and inv
         origin,
         api,
         ...[
+          "/listing/yokado",
+          "/listing/fuji",
+          "/listing/inageya",
+          "/listing/yaoko",
+          "/fuji-reader/pdf.min.mjs",
+          "/fuji-reader/pdf.worker.min.mjs",
+          "/fuji-reader/LICENSE",
           "/api/profile",
           "/api/push",
           "/sw.js",
@@ -134,7 +142,7 @@ test("workerd schedules the next real alarm, then physically deletes without HTT
     const page = await mf.dispatchFetch(origin);
     assert.equal(page.status, 200);
     const html = await page.text();
-    assert.match(html, /<title>共有買い物リスト<\/title>/);
+    assert.match(html, /<title>Shopping Hub<\/title>/);
     for (const [, path] of html.matchAll(/"(\/assets\/[^"]+)"/g)) {
       const res = await mf.dispatchFetch(origin + path);
       assert.equal(res.status, 200);
@@ -326,11 +334,12 @@ test("only authenticated entry JS and CSS have private immutable responses", asy
       "css",
       "js",
     ]);
-    for (const path of paths) {
-      assert.match(
-        path,
-        /^\/assets\/(index-[\w-]{8}\.js|style-[\w-]{8}\.css)$/,
-      );
+    const flyer = JSON.parse(readFileSync("dist/.vite/manifest.json", "utf8"))[
+      "src/flyers/today.tsx"
+    ];
+    assert.equal(flyer.isDynamicEntry, true);
+    for (const path of [...paths, `/${flyer.file}`, `/${flyer.css[0]}`]) {
+      assert.match(path, /^\/assets\/(index|today)-[\w-]{8}\.(js|css)$/);
       const res = await mf.dispatchFetch(origin + path);
       assert.equal(res.status, 200);
       assert.equal(
@@ -344,6 +353,30 @@ test("only authenticated entry JS and CSS have private immutable responses", asy
       const denied = await mf.dispatchFetch(`${origin}${path}?test`);
       assert.equal(denied.status, 403);
       assert.equal(denied.headers.get("cache-control"), "private, no-store");
+    }
+    for (const filename of ["pdf.min.mjs", "pdf.worker.min.mjs"]) {
+      const url = `${origin}/fuji-reader/${filename}`;
+      const res = await mf.dispatchFetch(url);
+      assert.equal(res.status, 200);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      assert.deepEqual(
+        bytes,
+        readFileSync(`node_modules/pdfjs-dist/build/${filename}`),
+      );
+      const etag = res.headers.get("etag");
+      assert.equal(
+        etag,
+        `W/"${createHash("sha256").update(bytes).digest("hex")}"`,
+      );
+      const cached = await mf.dispatchFetch(url, {
+        headers: { "If-None-Match": etag },
+      });
+      assert.equal(cached.status, 304);
+      assert.equal(
+        cached.headers.get("cache-control"),
+        "private, no-cache, must-revalidate",
+      );
+      assert.equal((await cached.arrayBuffer()).byteLength, 0);
     }
     for (const path of [
       "/.vite/manifest.json",
@@ -372,6 +405,10 @@ test("authenticated manifest, PNGs and push script are private and never cached"
     const manifest = await (
       await read("/manifest.webmanifest", "application/manifest+json")
     ).json();
+    assert.equal(manifest.id, "/");
+    assert.equal(manifest.scope, "/");
+    assert.equal(manifest.name, "Shopping Hub");
+    assert.equal(manifest.short_name, "Shopping Hub");
     assert.equal(manifest.display, "standalone");
     assert.equal(manifest.start_url, "/");
     assert.deepEqual(

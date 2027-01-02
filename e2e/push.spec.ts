@@ -156,7 +156,7 @@ test("explicit permission only, subscription toggle, refresh and denial", async 
       return { id, notices };
     });
     const notice = (body: string) => ({
-      title: "共有買い物リスト",
+      title: "Shopping Hub",
       body,
       tag: `list-${eventId}`,
       renotify: false,

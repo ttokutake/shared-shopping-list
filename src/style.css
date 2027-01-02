@@ -70,13 +70,16 @@ header {
 }
 /* 起動前も見出しの高さを確保し、リングの位置を揃える。 */
 .header-space {
-  height: 1.5em;
+  height: 97px;
 }
 .header-space,
 h1 {
   font-size: clamp(18px, 5.5vw, 28px);
   line-height: 1.5;
   letter-spacing: 0.03em;
+}
+h1 {
+  min-height: 46px;
 }
 h1 svg {
   width: 1.2em;
@@ -160,6 +163,27 @@ button:disabled {
 :focus-visible {
   outline: 3px solid #389981;
   outline-offset: 2px;
+}
+.header-actions[hidden] {
+  display: none;
+}
+.hub-tabs {
+  display: flex;
+  flex-basis: 100%;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.hub-tabs button {
+  flex: 1;
+  min-height: 44px;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+}
+.hub-tabs [aria-selected="true"] {
+  border-color: var(--green);
+  color: var(--green);
 }
 .header-actions {
   margin-inline-start: auto;

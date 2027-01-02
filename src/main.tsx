@@ -1,10 +1,29 @@
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  lazy,
+  type RefObject,
+  Suspense,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { NameEditor, RemoveButton } from "./dialogs.tsx";
 import { day, type Item, purchaseRetention, today, visible } from "./model.ts";
 import { useNotifications } from "./notifications.ts";
 import { useList } from "./sync.ts";
 
+const Flyers = lazy(() =>
+  import("./flyers/today.tsx").catch(() => ({
+    default: () => (
+      <div role="alert">
+        チラシを読み込めませんでした。
+        <button type="button" onClick={() => location.reload()}>
+          再読み込み
+        </button>
+      </div>
+    ),
+  })),
+);
 type List = ReturnType<typeof useList>;
 // iOS では layout viewport のサイズを変えずに visual viewport だけが移動・縮小することがある。
 const viewport = window.visualViewport;
@@ -132,7 +151,7 @@ function AddForm({
       ref={form}
       id="add"
       aria-label="品物を追加"
-      hidden={!list.author}
+      hidden={list.flyers || list.returning || !list.author}
       onSubmit={(e) => {
         e.preventDefault();
         if (!list.author) return;
@@ -237,8 +256,10 @@ function App() {
   const list = useList();
   const pane = useRef<HTMLElement>(null);
   const message = useRef<HTMLDivElement>(null);
-  const data = list.author ? list.data : undefined;
-  const push = useNotifications(data?.owner, data?.pushKey);
+  const session = list.author ? list.data : undefined;
+  const push = useNotifications(session?.owner, session?.pushKey);
+  const { flyers, returning } = list;
+  const data = flyers || returning ? undefined : session;
   const [, redraw] = useState(0);
   const time = list.now();
   const current = today(time);
@@ -262,7 +283,11 @@ function App() {
   const login = list.error === "login";
   return (
     <>
-      <main ref={pane} className="list-pane" aria-label="買い物リスト">
+      <main
+        ref={pane}
+        className={flyers ? "list-pane browsing" : "list-pane"}
+        aria-label={flyers ? "チラシ" : "買い物リスト"}
+      >
         <header>
           <h1>
             <svg
@@ -276,12 +301,12 @@ function App() {
             >
               <path d="M4 13h24l-3 13a2 2 0 0 1-2 1H9a2 2 0 0 1-2-1zM2 13h28M9 13l5-9m9 9-5-9m-6 14v4m8-4v4" />
             </svg>
-            共有買い物リスト
+            Shopping Hub
           </h1>
-          <div className="header-actions">
+          <div className="header-actions" hidden={flyers || returning}>
             <NameEditor
               key={list.session}
-              ready={!!list.data && !list.submitting}
+              ready={!flyers && !returning && !!list.data && !list.submitting}
               author={list.author}
               save={list.save}
             />
@@ -297,40 +322,97 @@ function App() {
               {push.enabled ? "通知 ON" : "通知 OFF"}
             </button>
           </div>
+          <div className="hub-tabs" role="tablist" aria-label="Shopping Hub">
+            {["買い物リスト", "チラシ"].map((title, index) => {
+              const selected = flyers === (index === 1);
+              return (
+                <button
+                  key={title}
+                  type="button"
+                  role="tab"
+                  id={`hub-${index}`}
+                  aria-controls="hub-panel"
+                  aria-selected={selected}
+                  disabled={list.submitting}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => list.switchTab(index === 1)}
+                  onKeyDown={(e) => {
+                    if (e.altKey || e.metaKey || e.ctrlKey) return;
+                    const next =
+                      e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? 1
+                          : ["ArrowLeft", "ArrowRight"].includes(e.key)
+                            ? 1 - index
+                            : undefined;
+                    if (next === undefined) return;
+                    e.preventDefault();
+                    list.switchTab(next === 1);
+                    document.getElementById(`hub-${next}`)?.focus();
+                  }}
+                >
+                  {title}
+                </button>
+              );
+            })}
+          </div>
         </header>
-        <div id="push-status" role="status">
-          {push.status}
-        </div>
-        <div id="message" role="status" ref={message}>
-          {list.error ? (
+        <div
+          role="tabpanel"
+          id="hub-panel"
+          aria-labelledby={flyers ? "hub-1" : "hub-0"}
+        >
+          {flyers ? (
+            <Suspense
+              fallback={
+                <div role="status" aria-label="チラシを読み込み中">
+                  <span className="spinner" aria-hidden="true" />
+                </div>
+              }
+            >
+              <Flyers />
+            </Suspense>
+          ) : (
             <>
-              {login ? "ログインを確認してください" : "通信に失敗しました"}
-              <button
-                type="button"
-                disabled={list.submitting}
-                onClick={list.retry}
-              >
-                {login ? "再ログイン" : "再試行"}
-              </button>
+              <div id="push-status" role="status">
+                {push.status}
+              </div>
+              <div id="message" role="status" ref={message}>
+                {list.error ? (
+                  <>
+                    {login
+                      ? "ログインを確認してください"
+                      : "通信に失敗しました"}
+                    <button
+                      type="button"
+                      disabled={list.submitting}
+                      onClick={list.retry}
+                    >
+                      {login ? "再ログイン" : "再試行"}
+                    </button>
+                  </>
+                ) : !data ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    <span className="sr-only">読み込み中…</span>
+                  </>
+                ) : !items.length ? (
+                  "買うものはありません"
+                ) : null}
+              </div>
+              {[false, true].map((done) => (
+                <Section
+                  key={`${list.session}:${done}`}
+                  done={done}
+                  items={items}
+                  time={time}
+                  list={list}
+                />
+              ))}
             </>
-          ) : !data ? (
-            <>
-              <span className="spinner" aria-hidden="true" />
-              <span className="sr-only">読み込み中…</span>
-            </>
-          ) : !items.length ? (
-            "買うものはありません"
-          ) : null}
+          )}
         </div>
-        {[false, true].map((done) => (
-          <Section
-            key={`${list.session}:${done}`}
-            done={done}
-            items={items}
-            time={time}
-            list={list}
-          />
-        ))}
       </main>
       <AddForm key={list.formId} list={list} current={current} pane={pane} />
     </>
