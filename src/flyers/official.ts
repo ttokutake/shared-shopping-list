@@ -3,6 +3,7 @@ export const sources = {
   yokado: "https://promo.hatobase.jp/flyers/00502/new",
   fuji: "https://urawa-corso.com/shop/index.jsp?bf=1&fmt=6&shopid=90100",
   inageya: "https://stores.inageya.co.jp/store/?s=035",
+  sundrug: "https://sundrug-online.com/blogs/search-store/471/",
   garden: "https://www.mirainochirashi.net/shellgarden/top?sid=264528",
 } as const;
 

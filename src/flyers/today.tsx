@@ -12,7 +12,7 @@ import { Market } from "./market";
 import { gardenPrint, gardenThemes, sources } from "./official";
 import { Paper } from "./paper";
 
-import { move, selectedIndex, stores } from "./stores";
+import { selectedIndex, stores } from "./stores";
 import { authorized, useFlyer } from "./use-flyer";
 
 const origins = {
@@ -94,16 +94,36 @@ function Shop({
     visit.selected,
   );
   const title = `${name} ${branch}`;
+  if (id === "sundrug")
+    return (
+      <article id="shop" aria-labelledby="store-name">
+        <div className="source">
+          <div>
+            <h2 id="store-name">{title}</h2>
+            <p>イトーヨーカドー浦和店1階</p>
+          </div>
+          <a id="official" href={sources.sundrug} rel="noreferrer">
+            公式で開く
+          </a>
+        </div>
+        <div id="scene" aria-hidden="true">
+          <Market />
+        </div>
+        <p id="notice">
+          掲載があるときは公式ページの「チラシ」欄で確認できます。
+        </p>
+      </article>
+    );
   const label = origins[id];
   const url = issue?.pdf ?? sources[id];
   const themes = id === "garden" ? gardenThemes(new Date()) : [];
   const frame = id === "garden" ? gardenPrint : viewer;
   const origin = period ? `${label} ・ ${period}` : label;
   return (
-    <article id="shop" role="tabpanel" aria-labelledby={id} data-shop={id}>
+    <article id="shop" aria-labelledby="store-name" data-shop={id}>
       <div className="source">
         <div>
-          <h2>{title}</h2>
+          <h2 id="store-name">{title}</h2>
           <p id="origin">
             {origin}
             {issue &&
@@ -180,8 +200,8 @@ export default function Flyers() {
     revision: 0,
   }));
   const periodRef = useRef<HTMLSelectElement>(null);
-  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const active = visit.index;
+  const store = stores[active];
   const [loading, setLoading] = useState(false);
   const refreshing = visit.refresh && loading;
   const show = useCallback(
@@ -224,50 +244,39 @@ export default function Flyers() {
   }, [visit, show]);
   return (
     <div className="today">
-      <button
-        type="button"
-        id="refresh"
-        aria-label="更新"
-        title="更新"
-        aria-busy={refreshing}
-        disabled={loading}
-        onClick={() => show(active, true, periodRef.current?.value)}
-      >
-        {refreshing ? (
-          <span className="spinner" aria-hidden="true" />
-        ) : (
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6" />
-          </svg>
-        )}
-      </button>
-
-      <div role="tablist" aria-label="スーパー">
-        {stores.map((store, index) => (
-          <button
-            type="button"
-            key={store.id}
-            id={store.id}
-            role="tab"
-            ref={(node) => {
-              tabs.current[index] = node;
-            }}
-            aria-controls="shop"
-            aria-selected={active === index}
-            tabIndex={active === index ? 0 : -1}
-            onClick={() => choose(index)}
-            onKeyDown={(e) => {
-              if (e.ctrlKey || e.altKey || e.metaKey) return;
-              const next = move(index, e.key);
-              if (next === undefined) return;
-              e.preventDefault();
-              choose(next);
-              tabs.current[next]?.focus();
-            }}
-          >
-            {store.tab}
-          </button>
-        ))}
+      {store.id !== "sundrug" && (
+        <button
+          type="button"
+          id="refresh"
+          aria-label="更新"
+          title="更新"
+          aria-busy={refreshing}
+          disabled={loading}
+          onClick={() => show(active, true, periodRef.current?.value)}
+        >
+          {refreshing ? (
+            <span className="spinner" aria-hidden="true" />
+          ) : (
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6" />
+            </svg>
+          )}
+        </button>
+      )}
+      <div className="store-picker">
+        <label htmlFor="store">店舗</label>
+        <select
+          id="store"
+          value={store.id}
+          onChange={(e) => choose(e.currentTarget.selectedIndex)}
+        >
+          {stores.map(({ id, name }) => (
+            <option key={id} value={id}>
+              {name}
+              {id === "sundrug" && "（公式）"}
+            </option>
+          ))}
+        </select>
       </div>
       <LoadingContext value={setLoading}>
         <Shop

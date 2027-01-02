@@ -25,6 +25,9 @@ test("同一オリジンの制限を維持する", async () => {
   for (const req of [
     new Request("http://flyers.invalid/"),
     new Request(`${origin}/listing/fuji`),
+    new Request(`${origin}/listing/sundrug`, {
+      headers: { "Sec-Fetch-Site": "same-origin" },
+    }),
     post({ Origin: "https://other.invalid" }),
     post({ "Sec-Fetch-Site": "cross-site" }),
     post({ Referer: "" }),

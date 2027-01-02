@@ -150,7 +150,7 @@ export function useFlyer(id: Store["id"], refresh: boolean, selected?: string) {
   // 版が一致する 204 応答に備え、検証済みの先頭ページを短時間だけ保持できるように、
   // React が canvas を取り除く前に文書を閉じる。
   useLayoutEffect(() => {
-    if (id === "garden") return;
+    if (id === "garden" || id === "sundrug") return;
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {

@@ -82,17 +82,19 @@ for (const [width, height] of [
       return route.abort();
     });
     await page.goto("/#yaoko");
-    await expect(page.locator(".today").getByRole("tab")).toHaveText([
-      "ヨーカドー",
-      "ザ・ガーデン",
+    const picker = page.getByRole("combobox", { name: "店舗" });
+    await expect(picker).toHaveValue("yaoko");
+    await expect(picker.getByRole("option")).toHaveText([
+      "イトーヨーカドー",
+      "ザ・ガーデン自由が丘",
       "富士ガーデン",
       "ヤオコー",
       "いなげや",
+      "サンドラッグ（公式）",
     ]);
-    await expect(page.locator("#yaoko")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      await picker.evaluate((el) => el.getBoundingClientRect().height),
+    ).toBeGreaterThanOrEqual(44);
     await expect(page.locator("#controls")).toBeVisible();
     await expect(page.locator("#view iframe")).toHaveCount(0);
     await expect(page.locator("#origin")).toContainText("12/17〜12/31");
@@ -110,7 +112,8 @@ for (const [width, height] of [
     await page.locator("#refresh").click();
     await expect.poll(() => yaokoLoads).toBe(2);
     for (const store of stores) {
-      await page.locator(`#${store.id}`).click();
+      await picker.selectOption(store.id);
+      await expect(picker).toHaveValue(store.id);
       await expect(page.locator("#official")).toHaveAttribute(
         "href",
         sources[store.id],
@@ -164,7 +167,15 @@ for (const [width, height] of [
           "掲載中のチラシを確認できませんでした。",
         );
       }
-      if (store.id !== "yaoko" && store.id !== "garden") {
+      if (store.id === "sundrug") {
+        await expect(
+          page.locator("#refresh, #view, #reason, .today .spinner"),
+        ).toHaveCount(0);
+        await expect(page.locator("#official")).toHaveAttribute(
+          "rel",
+          "noreferrer",
+        );
+      } else if (store.id !== "yaoko" && store.id !== "garden") {
         await expect(page.locator("#go")).toHaveAttribute(
           "href",
           sources[store.id],
@@ -184,28 +195,14 @@ for (const [width, height] of [
           url.startsWith("https://content.hatobase.jp/"),
       ),
     ).toBe(true);
-    await page.locator("#inageya").press("Home");
-    for (const [prev, next] of [
-      ["yokado", "garden"],
-      ["garden", "fuji"],
-      ["fuji", "yaoko"],
-      ["yaoko", "inageya"],
-      ["inageya", "yokado"],
-      ["yokado", "garden"],
-    ]) {
-      await page.locator(`#${prev}`).press("ArrowRight");
-      await expect(page.locator(`#${next}`)).toBeFocused();
-    }
-    await expect(page.locator("#garden")).toBeFocused();
+    await picker.selectOption("garden");
+    await expect(page.locator("#refresh")).toBeVisible();
     await expect(page.locator("#view iframe")).toHaveAttribute(
       "src",
       gardenPrint,
     );
     await page.reload();
-    await expect(page.locator("#garden")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(picker).toHaveValue("garden");
     await page.clock.setFixedTime(new Date("2027-01-03T00:00:00+09:00"));
     await page.locator("#refresh").click();
     await expect(page.locator("#themes a")).toHaveCount(0);
@@ -310,8 +307,8 @@ test("画像の再訪は認証後だけ再利用し、更新・期限・認証�
     return url.startsWith(String(baseURL)) ? route.continue() : route.abort();
   });
   const back = async () => {
-    await page.locator("#yokado").click();
-    await page.locator("#yaoko").click();
+    await page.locator("#store").selectOption("yokado");
+    await page.locator("#store").selectOption("yaoko");
   };
   const image = page.locator("#view img");
   await page.goto("/#yaoko");
@@ -404,8 +401,8 @@ test("富士は毎回掲載号を照合し、更新ボタンの時だけ再取�
     });
   });
   const back = async () => {
-    await page.locator("#inageya").click();
-    await page.locator("#fuji").click();
+    await page.locator("#store").selectOption("inageya");
+    await page.locator("#store").selectOption("fuji");
     await expect(page.locator("#view canvas")).toBeVisible();
   };
   await page.goto("/#fuji");
@@ -608,10 +605,7 @@ test("ホーム画面からの復帰時に認証が切れていたらページ�
     "href",
     /apple-touch-icon\.png$/,
   );
-  await expect(page.locator(".today").getByRole("tab").first()).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(page.locator("#store")).toHaveValue("yokado");
   const resume = () =>
     page.evaluate(() => {
       document.dispatchEvent(new Event("visibilitychange"));
@@ -622,10 +616,10 @@ test("ホーム画面からの復帰時に認証が切れていたらページ�
   expired = true;
   await resume();
   await expect(page.getByRole("heading", { name: "Login" })).toBeVisible();
-  await expect(page.locator(".today").getByRole("tab")).toHaveCount(0);
+  await expect(page.locator("#store")).toHaveCount(0);
 });
 
-test("同じタブでは再取得せず、URL変更とキーボード移動で選択と表示を揃える", async ({
+test("同じ店舗では再取得せず、URL変更とキーボード移動で選択と表示を揃える", async ({
   page,
 }) => {
   const requests: string[] = [];
@@ -635,17 +629,15 @@ test("同じタブでは再取得せず、URL変更とキーボード移動で�
   });
   await page.goto("/#yokado");
   await expect(page.locator("#go")).toBeVisible();
-  await page.locator("#yokado").click();
+  await page.locator("#store").selectOption("yokado");
   await page.evaluate(() => {
     location.hash = "inageya";
   });
   await expect(page.locator("#go")).toHaveAttribute("href", sources.inageya);
-  await expect(page.locator("#inageya")).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await page.locator("#inageya").press("ArrowRight");
-  await expect(page.locator("#yokado")).toBeFocused();
+  const picker = page.getByRole("combobox", { name: "店舗" });
+  await expect(picker).toHaveValue("inageya");
+  await picker.press("Home");
+  await expect(picker).toBeFocused();
   await expect(page).toHaveURL(/#yokado$/);
   await expect(page.locator("#go")).toHaveAttribute("href", sources.yokado);
   expect(requests).toEqual([
@@ -653,6 +645,47 @@ test("同じタブでは再取得せず、URL変更とキーボード移動で�
     "/listing/inageya",
     "/listing/yokado",
   ]);
+});
+
+test("サンドラッグは選択とタブ復帰で外部通信せず、操作時だけ浦和店の公式ページを開く", async ({
+  page,
+  baseURL,
+}) => {
+  const requests: string[] = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.origin !== baseURL || url.pathname.startsWith("/listing/"))
+      requests.push(req.url());
+  });
+  const url = "https://sundrug-online.com/blogs/search-store/471/";
+  await page.route(url, (r) =>
+    r.fulfill({ contentType: "text/html", body: "<h1>店舗ページ</h1>" }),
+  );
+  await page.goto("/");
+  await page.locator("#display").fill("あおい");
+  await page.locator("#save").click();
+  await page.getByLabel("品名").fill("せっけん");
+  expect(requests).toEqual([]);
+  await page.evaluate(() => {
+    location.hash = "sundrug";
+  });
+  const picker = page.getByRole("combobox", { name: "店舗" });
+  await expect(picker).toHaveValue("sundrug");
+  await expect(page.locator("#shop h2")).toHaveText("サンドラッグ 浦和店");
+  await page.locator("#hub-0").click();
+  await expect(page.getByLabel("品名")).toHaveValue("せっけん");
+  await page.locator("#hub-1").click();
+  await expect(picker).toHaveValue("sundrug");
+  await page.reload();
+  await expect(picker).toHaveValue("sundrug");
+  await expect(
+    page.locator("#refresh, #view, #reason, .today .spinner"),
+  ).toHaveCount(0);
+  expect(requests).toEqual([]);
+  const request = page.waitForRequest(url);
+  await page.getByRole("link", { name: "公式で開く" }).click();
+  expect((await request).headers().referer).toBeUndefined();
+  expect(requests).toEqual([url]);
 });
 
 test("買い物中はチラシを取得せず、戻る時に1回同期し同じ利用者の下書きを保つ", async ({

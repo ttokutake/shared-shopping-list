@@ -59,10 +59,10 @@ test("2本指で紙面だけを拡大・縮小し、1本指でスクロールで
   await page.goto("/#yokado");
   const paper = page.locator("#view section");
   const fit = page.locator("#fit");
-  const tabs = page.getByRole("tablist", { name: "スーパー" });
-  const initial = await tabs.boundingBox();
+  const picker = page.getByRole("combobox", { name: "店舗" });
+  const initial = await picker.boundingBox();
   for (const id of ["yokado", "yaoko", "fuji"]) {
-    await page.locator(`#${id}`).tap();
+    await picker.selectOption(id);
     await expect(page.locator("#view img, #view canvas")).toBeVisible();
     await expect(fit).toBeVisible();
     await expect(fit).toHaveText("100%");
@@ -80,7 +80,7 @@ test("2本指で紙面だけを拡大・縮小し、1本指でスクロールで
     await pinch([40, 50, 65, 80]);
     await expect(fit).toHaveText("200%");
     expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
-    expect(await tabs.boundingBox()).toEqual(initial);
+    expect(await picker.boundingBox()).toEqual(initial);
     const offset = () => paper.evaluate((el) => el.scrollLeft);
     expect(Math.abs((await offset()) - 130)).toBeLessThan(2);
     await gesture(
@@ -95,7 +95,7 @@ test("2本指で紙面だけを拡大・縮小し、1本指でスクロールで
     await expect(page.locator("#bigger")).toBeDisabled();
   }
   await page.reload();
-  await expect(page.locator("#fuji")).toHaveAttribute("aria-selected", "true");
+  await expect(picker).toHaveValue("fuji");
   await expect(fit).toBeVisible();
   await expect(fit).toHaveText("100%");
 });
